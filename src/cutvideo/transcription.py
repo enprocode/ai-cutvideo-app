@@ -117,16 +117,17 @@ def _extract_audio_to_wav(video_path: Path, sample_rate: int) -> Path:
 
 def _transcribe_with_whisper(video_path: Path, config: TranscriptionConfig) -> TranscriptionResult:
     whisper = _ensure_whisper()
-    kwargs = {
-        "model": config.model_name,
-    }
+    load_kwargs = {}
     if config.device:
-        kwargs["device"] = config.device
-    if config.language:
-        kwargs["language"] = config.language
+        load_kwargs["device"] = config.device
 
-    model = whisper.load_model(**kwargs)
-    result = model.transcribe(str(video_path), verbose=config.verbose)
+    model = whisper.load_model(config.model_name, **load_kwargs)
+
+    transcribe_kwargs = {"verbose": config.verbose}
+    if config.language:
+        transcribe_kwargs["language"] = config.language
+
+    result = model.transcribe(str(video_path), **transcribe_kwargs)
 
     segments = [
         TranscribedSegment(
