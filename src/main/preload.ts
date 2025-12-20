@@ -1,14 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
-// @ts-ignore - electron-logの型定義が含まれていない場合がある
-import log from 'electron-log';
 
 contextBridge.exposeInMainWorld('electronAPI', {
   log: (level: string, message: string, args: any[]) => {
-    // レンダラーからのログをメインプロセスで記録
-    if (level === 'info') log.info(message, ...args);
-    else if (level === 'error') log.error(message, ...args);
-    else if (level === 'warn') log.warn(message, ...args);
-    else if (level === 'debug') log.debug(message, ...args);
+    // レンダラーからのログをIPC経由でメインプロセスに送信
+    ipcRenderer.invoke('log', level, message, args);
   },
   getLogs: () => ipcRenderer.invoke('get-logs'),
   clearLogs: () => ipcRenderer.invoke('clear-logs'),

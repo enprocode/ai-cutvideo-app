@@ -11,8 +11,10 @@ export default function LogViewer() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [filterLevel, setFilterLevel] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [logFilePath, setLogFilePath] = useState<string>('');
   const logEndRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     // ログファイルのパスを取得
@@ -37,6 +39,24 @@ export default function LogViewer() {
     }
   }, []);
 
+  // ESCキーでモーダルを閉じる
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isOpen) {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isOpen]);
+
+  // モーダルの背景クリックで閉じる
+  const handleModalClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target === modalRef.current) {
+      setIsOpen(false);
+    }
+  };
+
   useEffect(() => {
     // 新しいログが追加されたら自動スクロール
     if (logEndRef.current) {
@@ -44,9 +64,22 @@ export default function LogViewer() {
     }
   }, [logs]);
 
-  const filteredLogs = filterLevel === 'all' 
-    ? logs 
-    : logs.filter(log => log.level === filterLevel);
+  const filteredLogs = logs.filter(log => {
+    // レベルフィルター
+    if (filterLevel !== 'all' && log.level !== filterLevel) {
+      return false;
+    }
+    // 検索クエリフィルター
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase();
+      return (
+        log.message.toLowerCase().includes(query) ||
+        log.level.toLowerCase().includes(query) ||
+        log.timestamp.toLowerCase().includes(query)
+      );
+    }
+    return true;
+  });
 
   const clearLogs = () => {
     setLogs([]);
@@ -83,12 +116,39 @@ export default function LogViewer() {
     );
   }
 
+  const exportLogs = () => {
+    const logText = filteredLogs.map(log => 
+      `[${log.timestamp}] [${log.level.toUpperCase()}] ${log.message}`
+    ).join('\n');
+    
+    const blob = new Blob([logText], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `logs_${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="log-viewer-modal">
-      <div className="log-viewer-content">
+    <div 
+      className="log-viewer-modal" 
+      ref={modalRef}
+      onClick={handleModalClick}
+    >
+      <div className="log-viewer-content" onClick={(e) => e.stopPropagation()}>
         <div className="log-viewer-header">
           <h2>ログビューアー</h2>
           <div className="log-viewer-actions">
+            <input
+              type="text"
+              placeholder="検索..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="log-search"
+            />
             <select
               value={filterLevel}
               onChange={(e) => setFilterLevel(e.target.value)}
@@ -103,12 +163,15 @@ export default function LogViewer() {
             <button onClick={clearLogs} className="btn-small">
               クリア
             </button>
+            <button onClick={exportLogs} className="btn-small">
+              エクスポート
+            </button>
             {logFilePath && (
               <button onClick={openLogFile} className="btn-small">
                 ログファイルを開く
               </button>
             )}
-            <button onClick={() => setIsOpen(false)} className="btn-close">
+            <button onClick={() => setIsOpen(false)} className="btn-close" title="閉じる (ESC)">
               ×
             </button>
           </div>
@@ -117,20 +180,32 @@ export default function LogViewer() {
         <div className="log-viewer-body">
           <div className="log-list">
             {filteredLogs.length === 0 ? (
-              <div className="log-empty">ログがありません</div>
+              <div className="log-empty">
+                {searchQuery || filterLevel !== 'all' 
+                  ? '条件に一致するログがありません' 
+                  : 'ログがありません'}
+              </div>
             ) : (
-              filteredLogs.map((log, index) => (
-                <div key={index} className={`log-entry log-${log.level}`}>
-                  <span className="log-timestamp">{log.timestamp}</span>
-                  <span 
-                    className="log-level"
-                    style={{ color: getLevelColor(log.level) }}
-                  >
-                    [{log.level.toUpperCase()}]
-                  </span>
-                  <span className="log-message">{log.message}</span>
+              <>
+                <div className="log-count">
+                  {filteredLogs.length} 件のログを表示中
+                  {logs.length !== filteredLogs.length && ` (全 ${logs.length} 件)`}
                 </div>
-              ))
+                {filteredLogs.map((log, index) => (
+                  <div key={index} className={`log-entry log-${log.level}`}>
+                    <span className="log-timestamp">
+                      {new Date(log.timestamp).toLocaleString('ja-JP')}
+                    </span>
+                    <span 
+                      className="log-level"
+                      style={{ color: getLevelColor(log.level) }}
+                    >
+                      [{log.level.toUpperCase()}]
+                    </span>
+                    <span className="log-message">{log.message}</span>
+                  </div>
+                ))}
+              </>
             )}
             <div ref={logEndRef} />
           </div>

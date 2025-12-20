@@ -125,7 +125,6 @@ function App() {
       <header>
         <h1>AI切り抜き動画作成アプリ</h1>
         <div className="header-right">
-          <RateLimitIndicator />
           <LogViewer />
           <button onClick={() => setShowSettings(true)} className="btn-settings">
             設定
@@ -212,6 +211,9 @@ function App() {
           )}
         </div>
       )}
+
+      {/* Gemini API使用状況をフローティングパネルとして表示 */}
+      <RateLimitIndicator />
     </div>
   );
 }

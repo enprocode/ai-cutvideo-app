@@ -1,5 +1,33 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+// パスエイリアスの解決を最初に設定（他のimportより前に）
 import * as path from 'path';
+// 実行時はdist/main/main.jsから実行されるため、distディレクトリを基準にする
+const projectRoot = path.resolve(__dirname, '../..');
+
+// module-aliasがインストールされている場合のみ使用
+let moduleAlias: any = null;
+try {
+  // require.resolveでモジュールの存在を確認
+  require.resolve('module-alias');
+  // @ts-ignore - module-aliasの型定義が含まれていない場合がある
+  moduleAlias = require('module-alias');
+  moduleAlias.addAliases({
+    '@': path.join(projectRoot, 'dist'),
+  });
+} catch (error) {
+  // module-aliasがインストールされていない場合は、Node.jsのrequireを拡張
+  const Module = require('module');
+  const originalRequire = Module.prototype.require;
+  Module.prototype.require = function(id: string) {
+    if (id.startsWith('@/')) {
+      const aliasPath = id.replace('@/', '');
+      const resolvedPath = path.join(projectRoot, 'dist', aliasPath);
+      return originalRequire.call(this, resolvedPath);
+    }
+    return originalRequire.call(this, id);
+  };
+}
+
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import * as os from 'os';
 // @ts-ignore - electron-logの型定義が含まれていない場合がある
 import log from 'electron-log';
@@ -27,14 +55,27 @@ log.info('Log file location:', log.transports.file.getFile().path);
 function createWindow() {
   log.info('ウィンドウを作成しています...');
   
+  // ラップトップの一般的な画面サイズに合わせて設定
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    width: 1366,
+    height: 768,
+    minWidth: 1024,
+    minHeight: 600,
+    show: false, // 最初は非表示にして、読み込み完了後に表示
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  // プログレスバーを表示
+  mainWindow.setProgressBar(0.1);
+
+  // ウィンドウが準備できたら表示
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+    mainWindow?.setProgressBar(-1); // プログレスバーを非表示
   });
 
   // レンダラープロセスのログも表示
@@ -53,14 +94,113 @@ function createWindow() {
     log.error('レンダラープロセスがクラッシュしました:', details);
   });
 
-  if (process.env.NODE_ENV === 'development') {
+  // レンダラーのJavaScriptエラーをキャッチ
+  mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
+    log.error('ページの読み込みに失敗しました:', { errorCode, errorDescription, validatedURL });
+    mainWindow?.setProgressBar(-1); // エラー時はプログレスバーを非表示
+  });
+
+  // ページの読み込み進捗をプログレスバーに反映
+  mainWindow.webContents.on('did-start-loading', () => {
+    mainWindow?.setProgressBar(0.2);
+  });
+
+  mainWindow.webContents.on('did-frame-finish-load', () => {
+    mainWindow?.setProgressBar(0.5);
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindow?.setProgressBar(0.8);
+    setTimeout(() => {
+      mainWindow?.setProgressBar(-1); // 読み込み完了後、プログレスバーを非表示
+    }, 500);
+  });
+
+  // レンダラーのJavaScriptエラーをキャッチ
+  mainWindow.webContents.on('unresponsive', () => {
+    log.warn('レンダラープロセスが応答しなくなりました');
+  });
+
+  mainWindow.webContents.on('crashed', (event, killed) => {
+    log.error('レンダラープロセスがクラッシュしました:', { killed });
+  });
+
+  // まずローディング画面を表示
+  const loadingPath = path.join(__dirname, '../renderer/loading.html');
+  log.info('ローディング画面を表示:', loadingPath);
+  mainWindow.loadFile(loadingPath).catch((error) => {
+    log.error('ローディング画面の読み込みに失敗しました:', error);
+  });
+
+  // 開発モードの判定（NODE_ENVが設定されていない場合も開発モードとみなす）
+  const isDevelopment = process.env.NODE_ENV !== 'production';
+  
+  if (isDevelopment) {
     log.info('開発モード: http://localhost:5173 を読み込みます');
-    mainWindow.loadURL('http://localhost:5173');
     mainWindow.webContents.openDevTools();
+    
+    // Viteサーバーが起動するまでポーリングで確認
+    const checkViteServer = async (retries = 30) => {
+      try {
+        const http = require('http');
+        const checkServer = () => {
+          return new Promise<boolean>((resolve) => {
+            const req = http.get('http://localhost:5173', (res: any) => {
+              resolve(true);
+            });
+            req.on('error', () => {
+              resolve(false);
+            });
+            req.setTimeout(1000, () => {
+              req.destroy();
+              resolve(false);
+            });
+          });
+        };
+        
+        const isReady = await checkServer();
+        if (isReady) {
+          log.info('Viteサーバーが起動しました');
+          mainWindow?.setProgressBar(0.7);
+          mainWindow?.loadURL('http://localhost:5173').catch((error) => {
+            log.error('Viteサーバーへの接続に失敗しました:', error);
+            mainWindow?.setProgressBar(-1);
+          });
+        } else if (retries > 0) {
+          log.info(`Viteサーバーの起動を待っています... (残り${retries}回)`);
+          // プログレスバーを更新（待機中）
+          const progress = 0.3 + (30 - retries) * 0.01;
+          mainWindow?.setProgressBar(Math.min(progress, 0.6));
+          setTimeout(() => checkViteServer(retries - 1), 1000);
+        } else {
+          log.warn('Viteサーバーが起動しませんでした。フォールバック: ビルド済みファイルを読み込みます');
+          mainWindow?.setProgressBar(0.7);
+          const rendererPath = path.join(__dirname, '../renderer/index.html');
+          mainWindow?.loadFile(rendererPath).catch((err) => {
+            log.error('ファイルの読み込みにも失敗しました:', err);
+            mainWindow?.setProgressBar(-1);
+          });
+        }
+      } catch (error) {
+        log.error('Viteサーバーの確認中にエラーが発生しました:', error);
+        mainWindow?.setProgressBar(0.7);
+        const rendererPath = path.join(__dirname, '../renderer/index.html');
+        mainWindow?.loadFile(rendererPath).catch((err) => {
+          log.error('ファイルの読み込みにも失敗しました:', err);
+          mainWindow?.setProgressBar(-1);
+        });
+      }
+    };
+    
+    checkViteServer();
   } else {
     const rendererPath = path.join(__dirname, '../renderer/index.html');
     log.info('本番モード:', rendererPath);
-    mainWindow.loadFile(rendererPath);
+    mainWindow.setProgressBar(0.7);
+    mainWindow.loadFile(rendererPath).catch((error) => {
+      log.error('ファイルの読み込みに失敗しました:', error);
+      mainWindow?.setProgressBar(-1);
+    });
   }
   
   log.info('ウィンドウの作成が完了しました');
@@ -224,6 +364,26 @@ ipcMain.handle('open-log-file', () => {
   const { shell } = require('electron');
   const logPath = log.transports.file.getFile().path;
   shell.showItemInFolder(logPath);
+});
+
+// レンダラープロセスからのログをメインプロセスで処理
+ipcMain.handle('log', (_, level: string, message: string, args: any[]) => {
+  switch (level) {
+    case 'info':
+      log.info(message, ...args);
+      break;
+    case 'warn':
+      log.warn(message, ...args);
+      break;
+    case 'error':
+      log.error(message, ...args);
+      break;
+    case 'debug':
+      log.debug(message, ...args);
+      break;
+    default:
+      log.info(message, ...args);
+  }
 });
 
 // 進捗通知のイベント送信

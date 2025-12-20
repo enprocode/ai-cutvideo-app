@@ -5,10 +5,10 @@
   "main": "dist/main/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:main\" \"npm run dev:renderer\"",
-    "dev:main": "tsc -p tsconfig.main.json && electron dist/main/main.js",
+    "dev:main": "tsc -p tsconfig.main.json && (npx tsc-alias -p tsconfig.main.json || true) && electron dist/main/main.js",
     "dev:renderer": "vite",
     "build": "npm run build:main && npm run build:renderer && electron-builder",
-    "build:main": "tsc -p tsconfig.main.json",
+    "build:main": "tsc -p tsconfig.main.json && (npx tsc-alias -p tsconfig.main.json || true)",
     "build:renderer": "vite build",
     "build:mac": "npm run build && electron-builder --mac",
     "build:win": "npm run build && electron-builder --win",
@@ -28,19 +28,22 @@
     "fluent-ffmpeg": "^2.1.3",
     "@google/generative-ai": "^0.21.0",
     "ytdl-core": "^4.11.5",
-    "electron-log": "^5.0.1"
+    "electron-log": "^5.0.1",
+    "module-alias": "^2.2.3"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/fluent-ffmpeg": "^2.1.24",
     "@types/react": "^18.2.48",
     "@types/react-dom": "^18.2.18",
+    "@types/module-alias": "^2.0.4",
     "@vitejs/plugin-react": "^4.2.1",
     "concurrently": "^8.2.2",
     "electron": "^28.1.0",
     "electron-builder": "^24.9.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
+    "tsc-alias": "^1.8.10",
     "typescript": "^5.3.3",
     "vite": "^5.0.11"
   }
