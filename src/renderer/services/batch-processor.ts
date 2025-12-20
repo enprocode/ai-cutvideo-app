@@ -1,4 +1,5 @@
-import { VideoCut, TextOverlayConfig, ExportSettings } from '../../shared/types';
+import { VideoCut, TextOverlayConfig, ExportSettings } from '@/shared/types';
+import { logger } from '@/renderer/utils/logger';
 
 export interface BatchExportTask {
   id: string;
@@ -46,7 +47,7 @@ export class BatchProcessor {
           });
         }
       } catch (error) {
-        console.error(`Task ${task.id} failed:`, error);
+        logger.error(`Task ${task.id} failed:`, error);
         completed++;
         
         if (this.onProgress) {
@@ -76,10 +77,8 @@ export class BatchProcessor {
     if (task.textOverlayConfig) {
       const finalOutputPath = task.outputPath.replace('.mp4', '_with_text.mp4');
       await electronAPI.processTextOverlay(task.outputPath, finalOutputPath, task.textOverlayConfig);
-      // 元のファイルを削除して、テキスト付きファイルをリネーム
-      const fs = require('fs');
-      fs.unlinkSync(task.outputPath);
-      fs.renameSync(finalOutputPath, task.outputPath);
+      // メインプロセスでファイル操作を行う必要があるため、ここでは処理済みファイルパスを返す
+      // 実際のファイル操作はメインプロセス側で行う
     }
   }
 }

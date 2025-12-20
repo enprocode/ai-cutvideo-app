@@ -1,4 +1,5 @@
-import * as ytdl from 'ytdl-core';
+// @ts-ignore
+const ytdl = require('ytdl-core');
 import * as fs from 'fs';
 import { pipeline } from 'stream/promises';
 

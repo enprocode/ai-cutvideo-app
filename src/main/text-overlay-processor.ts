@@ -1,5 +1,6 @@
-import * as ffmpeg from 'fluent-ffmpeg';
-import { TextOverlayConfig } from '../shared/types';
+// @ts-ignore
+const ffmpeg = require('fluent-ffmpeg');
+import { TextOverlayConfig } from '@/shared/types';
 
 export async function processTextOverlay(
   inputPath: string,
@@ -21,13 +22,13 @@ export async function processTextOverlay(
       .output(outputPath)
       .videoCodec('libx264')
       .audioCodec('aac')
-      .on('start', (commandLine) => {
+      .on('start', (commandLine: string) => {
         console.log('FFmpeg text overlay: ' + commandLine);
       })
       .on('end', () => {
         resolve(outputPath);
       })
-      .on('error', (err) => {
+      .on('error', (err: Error) => {
         reject(err);
       })
       .run();

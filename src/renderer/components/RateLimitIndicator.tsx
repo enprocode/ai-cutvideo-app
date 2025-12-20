@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { getGeminiRateLimitStats } from '../services/gemini-api';
+import { getGeminiRateLimitStats } from '@/renderer/services/gemini-api';
+import { logger } from '@/renderer/utils/logger';
 
 export default function RateLimitIndicator() {
   const [stats, setStats] = useState<any>(null);
@@ -10,7 +11,7 @@ export default function RateLimitIndicator() {
         const currentStats = getGeminiRateLimitStats();
         setStats(currentStats);
       } catch (error) {
-        console.error('Failed to get rate limit stats:', error);
+        logger.error('Failed to get rate limit stats:', error);
       }
     };
 

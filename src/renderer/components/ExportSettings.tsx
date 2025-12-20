@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ExportSettings as ExportSettingsType } from '../../shared/types';
+import { ExportSettings as ExportSettingsType } from '@/shared/types';
 
 interface ExportSettingsProps {
   settings: ExportSettingsType;

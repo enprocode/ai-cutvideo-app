@@ -1,5 +1,5 @@
 import React from 'react';
-import { TextStyle } from '../../shared/types';
+import { TextStyle } from '@/shared/types';
 
 interface TextStylePanelProps {
   style: TextStyle;

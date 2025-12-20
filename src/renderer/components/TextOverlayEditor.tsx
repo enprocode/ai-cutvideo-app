@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { TextOverlayItem, TextStyle } from '../../shared/types';
-import { TranscriptionSegment } from '../../shared/types';
+import { TextOverlayItem, TextStyle, TranscriptionSegment } from '@/shared/types';
 
 interface TextOverlayEditorProps {
   transcription: TranscriptionSegment[];

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { logger } from '@/renderer/utils/logger';
 
 interface VideoInputProps {
   onVideoLoad: (videoPath: string, isYouTube: boolean) => void;
@@ -16,7 +17,7 @@ export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputP
         onVideoLoad(filePath, false);
       }
     } catch (error) {
-      console.error('File selection error:', error);
+      logger.error('File selection error:', error);
       alert('ファイルの選択に失敗しました');
     }
   };

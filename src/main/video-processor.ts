@@ -1,5 +1,5 @@
-import * as ffmpeg from 'fluent-ffmpeg';
-import { EventEmitter } from 'events';
+// @ts-ignore
+const ffmpeg = require('fluent-ffmpeg');
 
 export async function processVideo(
   inputPath: string,
@@ -17,10 +17,10 @@ export async function processVideo(
       .output(outputPath)
       .videoCodec('libx264')
       .audioCodec('aac')
-      .on('start', (commandLine) => {
+      .on('start', (commandLine: string) => {
         console.log('FFmpeg command: ' + commandLine);
       })
-      .on('progress', (progress) => {
+      .on('progress', (progress: { percent?: number }) => {
         if (onProgress && progress.percent) {
           onProgress(progress.percent);
         }
@@ -28,7 +28,7 @@ export async function processVideo(
       .on('end', () => {
         resolve(outputPath);
       })
-      .on('error', (err) => {
+      .on('error', (err: Error) => {
         reject(err);
       });
 

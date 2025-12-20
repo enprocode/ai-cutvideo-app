@@ -1,6 +1,7 @@
 import { pipeline, env } from '@xenova/transformers';
-import { TranscriptionSegment } from '../../shared/types';
-import { chunkVideo, mergeTranscriptionSegments } from './video-chunker';
+import { TranscriptionSegment } from '@/shared/types';
+import { chunkVideo, mergeTranscriptionSegments } from '@/renderer/services/video-chunker';
+import { logger } from '@/renderer/utils/logger';
 
 env.allowLocalModels = false; // オンラインモデルを使用
 
@@ -8,11 +9,25 @@ let transcriber: any = null;
 
 export async function initializeWhisper() {
   if (!transcriber) {
-    transcriber = await pipeline(
-      'automatic-speech-recognition',
-      'Xenova/whisper-small', // または 'whisper-tiny', 'whisper-base', 'whisper-medium'
-      { device: 'cpu' }
-    );
+    logger.info('[Whisper] モデルの初期化を開始しています...');
+    logger.info('[Whisper] モデル: Xenova/whisper-small');
+    logger.info('[Whisper] 初回起動時はモデルのダウンロードに時間がかかる場合があります');
+    
+    const startTime = Date.now();
+    try {
+      transcriber = await pipeline(
+        'automatic-speech-recognition',
+        'Xenova/whisper-small', // または 'whisper-tiny', 'whisper-base', 'whisper-medium'
+        { device: 'cpu' }
+      );
+      const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+      logger.info(`[Whisper] モデルの初期化が完了しました (${elapsed}秒)`);
+    } catch (error: any) {
+      logger.error('[Whisper] モデルの初期化に失敗しました:', error);
+      throw error;
+    }
+  } else {
+    logger.info('[Whisper] モデルは既に初期化済みです');
   }
   return transcriber;
 }
@@ -22,32 +37,35 @@ export async function transcribeAudio(
   language: string = 'ja',
   onProgress?: (progress: number) => void
 ): Promise<TranscriptionSegment[]> {
+  logger.info('[Whisper] 文字起こしを開始します');
+  logger.info('[Whisper] 音声データサイズ:', (audioBuffer.byteLength / 1024 / 1024).toFixed(2), 'MB');
+  logger.info('[Whisper] 言語:', language);
+  
   const model = await initializeWhisper();
   
-  // ArrayBufferをBlobに変換
-  const audioBlob = new Blob([audioBuffer], { type: 'audio/wav' });
-  const audioUrl = URL.createObjectURL(audioBlob);
-  
-  // 音声ファイルを読み込み
-  const audio = new Audio(audioUrl);
+  // ArrayBufferをAudioContextでデコード
+  logger.info('[Whisper] 音声データをデコードしています...');
   const audioContext = new AudioContext({ sampleRate: 16000 });
-  const response = await fetch(audioUrl);
-  const arrayBuffer = await response.arrayBuffer();
-  const audioBuffer2 = await audioContext.decodeAudioData(arrayBuffer);
+  const audioBuffer2 = await audioContext.decodeAudioData(audioBuffer);
   
   // Float32Arrayに変換
   const float32Array = audioBuffer2.getChannelData(0);
+  logger.info('[Whisper] 音声データの長さ:', float32Array.length, 'サンプル');
   
   if (onProgress) {
     onProgress(50);
   }
   
   // 文字起こし実行
+  logger.info('[Whisper] 文字起こしを実行しています（時間がかかる場合があります）...');
+  const startTime = Date.now();
   const result = await model(float32Array, {
     language: language,
     task: 'transcribe',
     return_timestamps: true,
   });
+  const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+  logger.info(`[Whisper] 文字起こしが完了しました (${elapsed}秒)`);
 
   if (onProgress) {
     onProgress(100);

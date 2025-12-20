@@ -1,4 +1,5 @@
-import * as ffmpeg from 'fluent-ffmpeg';
+// @ts-ignore
+const ffmpeg = require('fluent-ffmpeg');
 
 export async function extractAudio(
   videoPath: string,
@@ -11,10 +12,10 @@ export async function extractAudio(
       .audioCodec('pcm_s16le')
       .audioFrequency(16000)
       .audioChannels(1)
-      .on('start', (commandLine) => {
+      .on('start', (commandLine: string) => {
         console.log('FFmpeg audio extraction: ' + commandLine);
       })
-      .on('progress', (progress) => {
+      .on('progress', (progress: { percent?: number }) => {
         if (onProgress && progress.percent) {
           onProgress(progress.percent);
         }
@@ -22,7 +23,7 @@ export async function extractAudio(
       .on('end', () => {
         resolve(audioPath);
       })
-      .on('error', (err) => {
+      .on('error', (err: Error) => {
         reject(err);
       });
 

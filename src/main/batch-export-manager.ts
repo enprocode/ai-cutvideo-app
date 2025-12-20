@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
-import { processVideo } from './video-processor';
-import { processTextOverlay } from './text-overlay-processor';
+import { processVideo } from '@/main/video-processor';
+import { processTextOverlay } from '@/main/text-overlay-processor';
 
 export interface BatchExportTask {
   id: string;

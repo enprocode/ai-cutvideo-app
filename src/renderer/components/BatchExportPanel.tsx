@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { VideoCut } from '../../shared/types';
+import { VideoCut } from '@/shared/types';
+import { logger } from '@/renderer/utils/logger';
 
 interface BatchExportPanelProps {
   cuts: VideoCut[];
@@ -27,7 +28,7 @@ export default function BatchExportPanel({ cuts, inputPath, onExportComplete }: 
     });
 
     electronAPI.onBatchExportError((error: any) => {
-      console.error('Batch export error:', error);
+      logger.error('Batch export error:', error);
     });
   }, [onExportComplete]);
 

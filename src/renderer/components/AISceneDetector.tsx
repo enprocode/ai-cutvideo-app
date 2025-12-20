@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { analyzeVideoWithGemini, getGeminiRateLimitStats } from '../services/gemini-api';
-import { TranscriptionSegment, VideoCut } from '../../shared/types';
+import { analyzeVideoWithGemini, getGeminiRateLimitStats } from '@/renderer/services/gemini-api';
+import { TranscriptionSegment, VideoCut } from '@/shared/types';
+import { logger } from '@/renderer/utils/logger';
 
 interface AISceneDetectorProps {
   transcription: TranscriptionSegment[];
@@ -39,7 +40,7 @@ export default function AISceneDetector({ transcription, onCutAdd }: AISceneDete
       onCutAdd(cuts);
     } catch (err: any) {
       setError(err.message || '分析に失敗しました');
-      console.error('Analysis error:', err);
+      logger.error('Analysis error:', err);
     } finally {
       setIsAnalyzing(false);
     }

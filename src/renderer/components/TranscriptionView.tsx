@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { TranscriptionSegment } from '../../shared/types';
+import { TranscriptionSegment } from '@/shared/types';
 
 interface TranscriptionViewProps {
   segments: TranscriptionSegment[];

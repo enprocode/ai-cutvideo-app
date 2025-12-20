@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { VideoCut } from '../../shared/types';
+import { VideoCut } from '@/shared/types';
 
 interface TimelineProps {
   videoRef: React.RefObject<HTMLVideoElement>;

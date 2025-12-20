@@ -1,7 +1,18 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { TranscriptionSegment } from '../../shared/types';
+import { TranscriptionSegment } from '@/shared/types';
+import { logger } from '@/renderer/utils/logger';
 
-const API_KEY = process.env.GEMINI_API_KEY || '';
+function getApiKey(): string {
+  // まずlocalStorageから取得を試みる
+  if (typeof window !== 'undefined') {
+    const savedKey = localStorage.getItem('gemini_api_key');
+    if (savedKey) {
+      return savedKey;
+    }
+  }
+  // フォールバック: Viteの環境変数（import.meta.env）
+  return (import.meta.env?.VITE_GEMINI_API_KEY as string) || '';
+}
 
 // レート制限管理
 class RateLimiter {
@@ -82,8 +93,9 @@ export async function analyzeVideoWithGemini(
   highlights: Array<{ start: number; end: number; reason: string }>;
   summary: string;
 }> {
+  const API_KEY = getApiKey();
   if (!API_KEY) {
-    throw new Error('GEMINI_API_KEY is not set');
+    throw new Error('Gemini APIキーが設定されていません。設定画面からAPIキーを登録してください。');
   }
 
   // レート制限チェック

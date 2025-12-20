@@ -1,4 +1,4 @@
-import { TextOverlayItem, TextStyle } from '../../shared/types';
+import { TextOverlayItem, TextStyle } from '@/shared/types';
 
 export function renderTextOverlayPreview(
   canvas: HTMLCanvasElement,

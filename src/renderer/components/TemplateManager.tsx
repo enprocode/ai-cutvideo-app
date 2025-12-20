@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Template, TextStyle, ExportSettings } from '../../shared/types';
+import { Template, TextStyle, ExportSettings } from '@/shared/types';
 
 interface TemplateManagerProps {
   onTemplateLoad: (template: Template) => void;

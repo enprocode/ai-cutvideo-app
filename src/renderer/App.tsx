@@ -1,19 +1,22 @@
 import React, { useState, useRef } from 'react';
-import VideoPlayer from './components/VideoPlayer';
-import Timeline from './components/Timeline';
-import TranscriptionView from './components/TranscriptionView';
-import AISceneDetector from './components/AISceneDetector';
-import VideoInput from './components/VideoInput';
-import RateLimitIndicator from './components/RateLimitIndicator';
-import ProgressIndicator from './components/ProgressIndicator';
-import TimeRangeSelector from './components/TimeRangeSelector';
-import TextOverlayEditor from './components/TextOverlayEditor';
-import TextStylePanel from './components/TextStylePanel';
-import BatchExportPanel from './components/BatchExportPanel';
-import ExportSettings from './components/ExportSettings';
-import TemplateManager from './components/TemplateManager';
-import { transcribeAudio } from './services/whisper-service';
-import { TranscriptionSegment, VideoCut, TextStyle, ExportSettings as ExportSettingsType } from '../shared/types';
+import VideoPlayer from '@/renderer/components/VideoPlayer';
+import Timeline from '@/renderer/components/Timeline';
+import TranscriptionView from '@/renderer/components/TranscriptionView';
+import AISceneDetector from '@/renderer/components/AISceneDetector';
+import VideoInput from '@/renderer/components/VideoInput';
+import RateLimitIndicator from '@/renderer/components/RateLimitIndicator';
+import ProgressIndicator from '@/renderer/components/ProgressIndicator';
+import TimeRangeSelector from '@/renderer/components/TimeRangeSelector';
+import TextOverlayEditor from '@/renderer/components/TextOverlayEditor';
+import TextStylePanel from '@/renderer/components/TextStylePanel';
+import BatchExportPanel from '@/renderer/components/BatchExportPanel';
+import ExportSettings from '@/renderer/components/ExportSettings';
+import TemplateManager from '@/renderer/components/TemplateManager';
+import Settings from '@/renderer/components/Settings';
+import LogViewer from '@/renderer/components/LogViewer';
+import { transcribeAudio } from '@/renderer/services/whisper-service';
+import { TranscriptionSegment, VideoCut, TextStyle, ExportSettings as ExportSettingsType } from '@/shared/types';
+import { logger } from '@/renderer/utils/logger';
 
 function App() {
   const [videoPath, setVideoPath] = useState<string>('');
@@ -23,6 +26,21 @@ function App() {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+
+  // 初回起動時のログ
+  React.useEffect(() => {
+    logger.info('[App] アプリケーションが起動しました');
+    logger.info('[App] React version:', React.version);
+    logger.info('[App] 環境:', import.meta.env.MODE);
+    
+    // Gemini APIキーの確認
+    const apiKey = localStorage.getItem('gemini_api_key');
+    if (apiKey) {
+      logger.info('[App] Gemini APIキーが設定されています');
+    } else {
+      logger.warn('[App] Gemini APIキーが設定されていません。設定画面から登録してください。');
+    }
+  }, []);
   const [textStyle, setTextStyle] = useState<TextStyle>({
     fontSize: 24,
     fontColor: '#FFFFFF',
@@ -34,6 +52,7 @@ function App() {
     framerate: 30,
     audioQuality: 128,
   });
+  const [showSettings, setShowSettings] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const handleVideoLoad = (path: string, isYouTube: boolean) => {
@@ -56,9 +75,9 @@ function App() {
       // 音声を抽出（Electron API経由）
       await (window as any).electronAPI.extractAudio(videoPath, audioPath);
 
-      // 音声ファイルを読み込み
-      const response = await fetch(`file://${audioPath}`);
-      const arrayBuffer = await response.arrayBuffer();
+      // 音声ファイルを読み込み（メインプロセス経由）
+      const audioBuffer = await (window as any).electronAPI.readAudioFile(audioPath);
+      const arrayBuffer = audioBuffer;
 
       // Whisperで文字起こし
       const segments = await transcribeAudio(arrayBuffer, 'ja', (progress) => {
@@ -66,7 +85,7 @@ function App() {
       });
       setTranscription(segments);
     } catch (error) {
-      console.error('Transcription error:', error);
+      logger.error('文字起こしエラー:', error);
       alert('文字起こしに失敗しました');
     } finally {
       setIsTranscribing(false);
@@ -87,7 +106,7 @@ function App() {
       );
       alert('切り抜き動画をエクスポートしました: ' + outputPath);
     } catch (error) {
-      console.error('Export error:', error);
+      logger.error('エクスポートエラー:', error);
       alert('エクスポートに失敗しました');
     }
   };
@@ -105,8 +124,18 @@ function App() {
     <div className="app">
       <header>
         <h1>AI切り抜き動画作成アプリ</h1>
-        <RateLimitIndicator />
+        <div className="header-right">
+          <RateLimitIndicator />
+          <LogViewer />
+          <button onClick={() => setShowSettings(true)} className="btn-settings">
+            設定
+          </button>
+        </div>
       </header>
+
+      {showSettings && (
+        <Settings onClose={() => setShowSettings(false)} />
+      )}
 
       {!videoUrl ? (
         <VideoInput
