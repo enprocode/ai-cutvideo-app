@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+*.log
+.env
+.DS_Store
+*.local
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+

@@ -1,0 +1,34 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+contextBridge.exposeInMainWorld('electronAPI', {
+  processVideo: (inputPath: string, outputPath: string, startTime: number, endTime: number) =>
+    ipcRenderer.invoke('process-video', inputPath, outputPath, startTime, endTime),
+  extractAudio: (videoPath: string, audioPath: string) =>
+    ipcRenderer.invoke('extract-audio', videoPath, audioPath),
+  downloadYouTube: (url: string) =>
+    ipcRenderer.invoke('download-youtube', url),
+  getYouTubeInfo: (url: string) =>
+    ipcRenderer.invoke('get-youtube-info', url),
+  selectVideoFile: () =>
+    ipcRenderer.invoke('select-video-file'),
+  processTextOverlay: (inputPath: string, outputPath: string, textOverlayConfig: any) =>
+    ipcRenderer.invoke('process-text-overlay', inputPath, outputPath, textOverlayConfig),
+  batchExportAdd: (tasks: any[]) =>
+    ipcRenderer.invoke('batch-export-add', tasks),
+  batchExportStart: () =>
+    ipcRenderer.invoke('batch-export-start'),
+  batchExportStop: () =>
+    ipcRenderer.invoke('batch-export-stop'),
+  batchExportGetStatus: () =>
+    ipcRenderer.invoke('batch-export-get-status'),
+  onBatchExportProgress: (callback: (progress: any) => void) => {
+    ipcRenderer.on('batch-export-progress', (_, progress) => callback(progress));
+  },
+  onBatchExportComplete: (callback: (result: any) => void) => {
+    ipcRenderer.on('batch-export-complete', (_, result) => callback(result));
+  },
+  onBatchExportError: (callback: (error: any) => void) => {
+    ipcRenderer.on('batch-export-error', (_, error) => callback(error));
+  },
+});
+
