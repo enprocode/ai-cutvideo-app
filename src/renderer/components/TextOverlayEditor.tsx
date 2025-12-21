@@ -11,8 +11,12 @@ interface TextOverlayEditorProps {
 export default function TextOverlayEditor({ transcription, onConfigChange }: TextOverlayEditorProps) {
   const [textItems, setTextItems] = useState<TextOverlayItem[]>([]);
   const [style, setStyle] = useState<TextStyle>({
-    fontSize: 24,
-    fontColor: '#FFFFFF',
+    fontSize: 28,
+    fontColor: '#000000', // 黒色のテキスト
+    backgroundColor: '#4CAF50', // 明るい緑色の背景
+    backgroundAlpha: 0.95, // 高い不透明度で目立つように
+    outlineColor: '#000000', // 黒い縁取り
+    outlineWidth: 3, // 太い縁取り
     position: 'bottom',
   });
   const [isSplitting, setIsSplitting] = useState(false);
@@ -41,9 +45,10 @@ export default function TextOverlayEditor({ transcription, onConfigChange }: Tex
       
       for (const item of textItems) {
         try {
-          // 長いテキストのみ分割（50文字以上の場合）
-          if (item.text.length > 50) {
-            const segments = await splitSubtitleText(item.text, 50);
+          // 長いテキストのみ分割（理想的な字幕の長さ: 12文字程度）
+          // 15文字以上の場合に分割
+          if (item.text.length > 15) {
+            const segments = await splitSubtitleText(item.text, 12);
             
             // 分割されたセグメントを時間的に均等に分配
             const duration = item.endTime - item.startTime;

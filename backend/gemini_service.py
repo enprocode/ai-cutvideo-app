@@ -28,21 +28,21 @@ class RateLimiter:
     """Gemini APIのレート制限を管理
     
     公式ドキュメントに基づくレート制限:
-    - 無料枠の制限はモデルによって異なる
-    - Gemini 2.5 Flashの場合、一般的な無料枠の制限:
-      * RPM: 15-60 (モデルによって異なる)
-      * TPM: 32,000-1,000,000 (モデルによって異なる)
-      * RPD: 1,500 (一般的な無料枠)
+    - Gemini 2.5 Flash 無料枠の実際の制限値（公式ダッシュボードに基づく）:
+      * RPM: 5リクエスト/分
+      * TPM: 250,000トークン/分（250K）
+      * RPD: 20リクエスト/日
     
     注意: 実際の制限はプロジェクトのティア（Free, Tier 1, Tier 2, Tier 3）によって異なります。
     詳細は https://ai.google.dev/gemini-api/docs/rate-limits?hl=ja を参照してください。
     """
     def __init__(self):
-        # 無料枠の制限（保守的な値）
-        # 実際の制限はプロジェクトのティアによって異なるため、より厳しい値に設定
-        self.MAX_RPM = 15  # 1分あたりのリクエスト数（保守的な値）
-        self.MAX_TPM = 32000  # 1分あたりのトークン数（無料枠の最小値）
-        self.MAX_RPD = 1500  # 1日あたりのリクエスト数
+        # 無料枠の制限（公式ダッシュボードに基づく実際の値）
+        # Gemini 2.5 Flash 無料枠の制限値
+        # 参考: https://ai.google.dev/gemini-api/docs/rate-limits?hl=ja
+        self.MAX_RPM = 5  # 1分あたりのリクエスト数（無料枠）
+        self.MAX_TPM = 250000  # 1分あたりのトークン数（無料枠: 250K）
+        self.MAX_RPD = 20  # 1日あたりのリクエスト数（無料枠）
         
         self.minute_window: deque = deque()  # RPM用
         self.day_window: deque = deque()  # RPD用
@@ -180,8 +180,8 @@ def analyze_video_with_gemini(
     
     try:
         # 長い文字起こしの場合は分割（TPM制限を考慮）
-        # Gemini 2.5 Flashの無料枠TPM制限（32,000）を考慮して、余裕を持たせる
-        MAX_TOKENS_PER_REQUEST = 28000  # 安全マージンを考慮
+        # Gemini 2.5 Flashの無料枠TPM制限（250,000）を考慮して、余裕を持たせる
+        MAX_TOKENS_PER_REQUEST = 240000  # 安全マージンを考慮（250Kの約96%）
         chunks = split_transcription_for_api(transcription, MAX_TOKENS_PER_REQUEST)
         
         if len(chunks) == 1:
