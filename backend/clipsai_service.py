@@ -135,16 +135,68 @@ class ClipsAIService:
                 
                 # 環境変数を設定してクラッシュを回避しつつパフォーマンスを最適化
                 import os
+                import platform
+                
+                # システムアーキテクチャを検出
+                system = platform.system()
+                machine = platform.machine()
+                
+                # プラットフォームとアーキテクチャの組み合わせで判定
+                is_intel_mac = system == 'Darwin' and machine == 'x86_64'
+                is_apple_silicon = system == 'Darwin' and machine == 'arm64'
+                is_windows_x86_64 = system == 'Windows' and machine in ['AMD64', 'x86_64']
+                is_linux_x86_64 = system == 'Linux' and machine == 'x86_64'
+                is_arm64 = machine in ['arm64', 'aarch64']  # ARM64（全プラットフォーム）
+                
                 # speechbrainのクォーク設定（SB_DISABLE_QUIRKSは無効化するクォーク名のカンマ区切りリスト）
                 # セグメンテーションフォルト対策として、jit_profilingを無効化
                 if 'SB_DISABLE_QUIRKS' not in os.environ:
                     os.environ['SB_DISABLE_QUIRKS'] = 'disable_jit_profiling'
-                # PyTorchのマルチスレッドを最適化（CPUコア数の半分、最小1、最大4）
-                cpu_count = multiprocessing.cpu_count()
-                optimal_threads = max(1, min(cpu_count // 2, 4))
-                os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
-                os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
-                logger.info(f"スレッド数を設定: OMP_NUM_THREADS={optimal_threads}, MKL_NUM_THREADS={optimal_threads}")
+                
+                # x86_64アーキテクチャ（Intel Mac、Windows x86_64、Linux x86_64）では
+                # マルチスレッディングを1に制限（セグメンテーションフォルト対策）
+                if is_intel_mac or is_windows_x86_64 or is_linux_x86_64:
+                    # x86_64では1スレッドに制限（セグメンテーションフォルトを回避）
+                    os.environ.setdefault('OMP_NUM_THREADS', '1')
+                    os.environ.setdefault('MKL_NUM_THREADS', '1')
+                    os.environ.setdefault('NUMEXPR_NUM_THREADS', '1')
+                    os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+                    # 追加設定
+                    os.environ.setdefault('KMP_DUPLICATE_LIB_OK', 'TRUE')
+                    if system == 'Darwin':  # macOSのみ
+                        os.environ.setdefault('KMP_INIT_AT_FORK', 'FALSE')
+                        # Intel Mac向けの追加設定
+                        os.environ.setdefault('KMP_BLOCKTIME', '0')
+                        os.environ.setdefault('KMP_SETTINGS', '0')
+                        os.environ.setdefault('KMP_AFFINITY', 'disabled')
+                    # torchの設定（Intel Mac向け）
+                    try:
+                        import torch
+                        # torchのスレッド数を1に制限
+                        torch.set_num_threads(1)
+                        torch.set_num_interop_threads(1)
+                        # JITコンパイルを無効化（セグメンテーションフォルト対策）
+                        torch.jit.set_fusion_strategy([])
+                        logger.info("torchのスレッド数を1に制限、JITコンパイルを無効化")
+                    except Exception as e:
+                        logger.warning(f"torch設定の適用に失敗: {e}")
+                    platform_name = "Intel Mac" if is_intel_mac else ("Windows x86_64" if is_windows_x86_64 else "Linux x86_64")
+                    logger.info(f"{platform_name}検出: スレッド数を1に制限（セグメンテーションフォルト対策）")
+                elif is_arm64 or is_apple_silicon:
+                    # ARM64アーキテクチャ（Apple Silicon、Linux ARM64、Windows ARM64）では適度な並列化を許可
+                    cpu_count = multiprocessing.cpu_count()
+                    optimal_threads = max(1, min(cpu_count // 2, 4))
+                    os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
+                    os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
+                    platform_name = "Apple Silicon" if is_apple_silicon else f"{system} ARM64"
+                    logger.info(f"{platform_name}検出: スレッド数を設定: OMP_NUM_THREADS={optimal_threads}, MKL_NUM_THREADS={optimal_threads}")
+                else:
+                    # その他のプラットフォーム（デフォルト設定）
+                    cpu_count = multiprocessing.cpu_count()
+                    optimal_threads = max(1, min(cpu_count // 2, 4))
+                    os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
+                    os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
+                    logger.info(f"{system} {machine}検出: スレッド数を設定: OMP_NUM_THREADS={optimal_threads}, MKL_NUM_THREADS={optimal_threads}")
                 
                 # メモリをクリーンアップしてから初期化
                 gc.collect()
@@ -158,19 +210,42 @@ class ClipsAIService:
                 
                 def init_transcriber():
                     try:
+                        # x86_64アーキテクチャでは追加の環境変数を設定
+                        if is_intel_mac or is_windows_x86_64 or is_linux_x86_64:
+                            import os
+                            # x86_64向けの追加設定
+                            os.environ.setdefault('OMP_NUM_THREADS', '1')
+                            os.environ.setdefault('MKL_NUM_THREADS', '1')
+                            os.environ.setdefault('NUMEXPR_NUM_THREADS', '1')
+                            os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+                            if system == 'Darwin':  # macOSのみ
+                                os.environ.setdefault('KMP_BLOCKTIME', '0')
+                                os.environ.setdefault('KMP_SETTINGS', '0')
+                                os.environ.setdefault('KMP_AFFINITY', 'disabled')
+                            # torchの設定（初期化スレッド内でも設定）
+                            try:
+                                import torch
+                                torch.set_num_threads(1)
+                                torch.set_num_interop_threads(1)
+                                torch.jit.set_fusion_strategy([])
+                            except Exception:
+                                pass  # torchが利用できない場合は無視
                         transcriber_result[0] = Transcriber()
                     except Exception as e:
                         transcriber_error[0] = e
                 
                 # 別スレッドで初期化（メインスレッドを保護）
+                # x86_64アーキテクチャではタイムアウトを延長（初期化に時間がかかる可能性があるため）
+                needs_extended_timeout = is_intel_mac or is_windows_x86_64 or is_linux_x86_64
+                timeout = 60 if needs_extended_timeout else 30
                 init_thread = threading.Thread(target=init_transcriber, daemon=True)
                 init_thread.start()
-                init_thread.join(timeout=30)  # 30秒のタイムアウト
+                init_thread.join(timeout=timeout)
                 
                 if init_thread.is_alive():
-                    logger.error("Transcriberの初期化がタイムアウトしました")
+                    logger.error(f"Transcriberの初期化がタイムアウトしました（{timeout}秒以内に完了しませんでした）")
                     gc.collect()
-                    raise RuntimeError("Clips AI Transcriberの初期化がタイムアウトしました（30秒以内に完了しませんでした）")
+                    raise RuntimeError(f"Clips AI Transcriberの初期化がタイムアウトしました（{timeout}秒以内に完了しませんでした）")
                 
                 if transcriber_error[0]:
                     raise transcriber_error[0]
@@ -245,22 +320,70 @@ class ClipsAIService:
             # 文字起こしを実行（明示的な関数として定義してメモリ管理を改善）
             def transcribe_video():
                 try:
-                    # 環境変数を設定（セグメンテーションフォルト対策、パフォーマンス最適化）
+                    # システムアーキテクチャを検出
                     import os
-                    cpu_count = multiprocessing.cpu_count()
-                    optimal_threads = max(1, min(cpu_count // 2, 4))
-                    os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
-                    os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
+                    import platform
+                    system = platform.system()
+                    machine = platform.machine()
+                    
+                    is_intel_mac = system == 'Darwin' and machine == 'x86_64'
+                    is_windows_x86_64 = system == 'Windows' and machine in ['AMD64', 'x86_64']
+                    is_linux_x86_64 = system == 'Linux' and machine == 'x86_64'
+                    is_arm64 = machine in ['arm64', 'aarch64']
+                    
+                    # x86_64アーキテクチャではマルチスレッディングを1に制限（セグメンテーションフォルト対策）
+                    if is_intel_mac or is_windows_x86_64 or is_linux_x86_64:
+                        os.environ.setdefault('OMP_NUM_THREADS', '1')
+                        os.environ.setdefault('MKL_NUM_THREADS', '1')
+                        os.environ.setdefault('NUMEXPR_NUM_THREADS', '1')
+                        os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
+                        if system == 'Darwin':  # macOSのみ
+                            os.environ.setdefault('KMP_BLOCKTIME', '0')
+                            os.environ.setdefault('KMP_SETTINGS', '0')
+                            os.environ.setdefault('KMP_AFFINITY', 'disabled')
+                        # torchの設定
+                        try:
+                            import torch
+                            torch.set_num_threads(1)
+                            torch.set_num_interop_threads(1)
+                            torch.jit.set_fusion_strategy([])
+                        except Exception:
+                            pass
+                        platform_name = "Intel Mac" if is_intel_mac else ("Windows x86_64" if is_windows_x86_64 else "Linux x86_64")
+                        logger.info(f"{platform_name}検出: 文字起こし実行時にスレッド数を1に制限")
+                    elif is_arm64:
+                        # ARM64アーキテクチャでは適度な並列化を許可
+                        cpu_count = multiprocessing.cpu_count()
+                        optimal_threads = max(1, min(cpu_count // 2, 4))
+                        os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
+                        os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
+                    else:
+                        # その他のプラットフォーム
+                        cpu_count = multiprocessing.cpu_count()
+                        optimal_threads = max(1, min(cpu_count // 2, 4))
+                        os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
+                        os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
                     
                     return transcriber.transcribe(audio_file_path=video_path)
                 except Exception as e:
                     logger.error(f"文字起こし実行エラー: {e}", exc_info=True)
                     raise
             
-            # タイムアウト付きで実行（デフォルト: 10分）
+            # タイムアウト付きで実行
+            # x86_64アーキテクチャではタイムアウトを延長（処理に時間がかかる可能性があるため）
+            # Intel Macでは特に長めのタイムアウトを設定（セグメンテーションフォルト対策）
+            import platform
+            system = platform.system()
+            machine = platform.machine()
+            is_intel_mac = system == 'Darwin' and machine == 'x86_64'
+            is_windows_x86_64 = system == 'Windows' and machine in ['AMD64', 'x86_64']
+            is_linux_x86_64 = system == 'Linux' and machine == 'x86_64'
+            needs_extended_timeout = is_intel_mac or is_windows_x86_64 or is_linux_x86_64
+            timeout = 1200.0 if is_intel_mac else (900.0 if needs_extended_timeout else 600.0)  # Intel Mac: 20分、その他x86_64: 15分、その他: 10分
+            
             transcription = await asyncio.wait_for(
                 loop.run_in_executor(None, transcribe_video),
-                timeout=600.0  # 10分のタイムアウト
+                timeout=timeout
             )
             
         except asyncio.TimeoutError:

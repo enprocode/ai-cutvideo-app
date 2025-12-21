@@ -60,6 +60,7 @@ pip install -r requirements.txt
 - GPU版が必要な場合は、[INSTALL_PYTHON.md](INSTALL_PYTHON.md)を参照してください
 - 詳細は[INSTALL_PYTHON.md](INSTALL_PYTHON.md)を参照してください
 - **clipsaiはローカルリポジトリとして含まれています**。`pip install -r requirements.txt`を実行すると、開発モードで自動的にインストールされます
+- **アーキテクチャ対応**: アプリは自動的にプラットフォームとアーキテクチャを検出し、最適な設定を適用します。詳細は[CLIPSAI_SETUP.md](CLIPSAI_SETUP.md)の「対応プラットフォームとアーキテクチャ」セクションを参照してください
 
 ### 4. 環境変数を設定（オプション）
 
