@@ -42,5 +42,3 @@ out/
 *.bin
 models/
 
-# Clips AI (ローカルでビルドしたリポジトリ)
-clipsai/

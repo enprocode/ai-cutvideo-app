@@ -78,6 +78,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onTranscriptionProgress: (callback: (progress: any) => void) => {
     ipcRenderer.on('transcription-progress', (_, progress) => callback(progress));
   },
+  onClipsAIProgress: (callback: (progress: any) => void) => {
+    ipcRenderer.on('clipsai-progress', (_, progress) => callback(progress));
+  },
+  onClipsAIBatchProgress: (callback: (progress: any) => void) => {
+    ipcRenderer.on('clipsai-batch-progress', (_, progress) => callback(progress));
+  },
   getSystemFonts: () => ipcRenderer.invoke('get-system-fonts'),
   findClipsWithClipsAI: (videoPath: string, minDuration: number, maxDuration: number) =>
     ipcRenderer.invoke('clipsai-find-clips', videoPath, minDuration, maxDuration),

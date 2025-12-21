@@ -334,13 +334,65 @@ ipcMain.handle('clipsai-find-clips', async (_, videoPath: string, minDuration: n
       throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
     }
     log.info('Clips AIクリップ検出を開始:', { videoPath, minDuration, maxDuration });
-    const result = await callPythonAPI('/api/clipsai/find-clips', 'POST', {
-      video_path: videoPath,
-      min_clip_duration: minDuration,
-      max_clip_duration: maxDuration
+    
+    // WebSocket経由でクリップ検出（進捗通知付き）
+    return new Promise((resolve, reject) => {
+      const WebSocket = require('ws');
+      const ws = new WebSocket(`ws://127.0.0.1:8000/ws/clipsai/find-clips`);
+      
+      ws.on('open', () => {
+        log.info('Clips AI WebSocket接続が確立されました');
+        // リクエストを送信
+        ws.send(JSON.stringify({
+          video_path: videoPath,
+          min_clip_duration: minDuration,
+          max_clip_duration: maxDuration
+        }));
+      });
+      
+      ws.on('message', (data: Buffer) => {
+        try {
+          const message = JSON.parse(data.toString());
+          
+          if (message.type === 'progress') {
+            // 進捗情報をフロントエンドに送信
+            if (mainWindow) {
+              mainWindow.webContents.send('clipsai-progress', {
+                percent: message.percent || 0,
+                message: message.message || '処理中...'
+              });
+            }
+          } else if (message.type === 'complete') {
+            if (message.clips) {
+              log.info('Clips AIクリップ検出が完了しました:', { clips: message.clips.length });
+              ws.close();
+              resolve(message.clips);
+            } else {
+              log.error('クリップ検出完了しましたが、クリップが取得できませんでした');
+              ws.close();
+              reject(new Error('クリップ検出完了しましたが、クリップが取得できませんでした'));
+            }
+          } else if (message.type === 'error') {
+            log.error('Clips AIクリップ検出エラー:', message.error);
+            ws.close();
+            reject(new Error(message.error || 'クリップ検出に失敗しました'));
+          }
+        } catch (error: any) {
+          log.error('WebSocketメッセージの解析エラー:', error);
+          ws.close();
+          reject(new Error(`メッセージ解析エラー: ${error.message}`));
+        }
+      });
+      
+      ws.on('error', (error: any) => {
+        log.error('WebSocketエラー:', error);
+        reject(new Error(`WebSocket接続エラー: ${error.message}`));
+      });
+      
+      ws.on('close', () => {
+        log.info('Clips AI WebSocket接続が閉じられました');
+      });
     });
-    log.info('Clips AIクリップ検出が完了しました:', { clips: result.clips?.length || 0 });
-    return result.clips;
   } catch (error: any) {
     log.error('Clips AIクリップ検出エラー:', error);
     throw new Error(`クリップ検出に失敗しました: ${error.message}`);
@@ -353,15 +405,70 @@ ipcMain.handle('clipsai-batch-create-clips', async (_, videoPath: string, clips:
       throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
     }
     log.info('Clips AIバッチクリップ作成を開始:', { videoPath, clipsCount: clips.length, outputDir });
-    const result = await callPythonAPI('/api/clipsai/batch-create-clips', 'POST', {
-      video_path: videoPath,
-      clips: clips,
-      output_dir: outputDir,
-      aspect_ratio: aspectRatio,
-      filename_template: filenameTemplate || "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4"
+    
+    // WebSocket経由でバッチクリップ作成（進捗通知付き）
+    return new Promise((resolve, reject) => {
+      const WebSocket = require('ws');
+      const ws = new WebSocket(`ws://127.0.0.1:8000/ws/clipsai/batch-create-clips`);
+      
+      ws.on('open', () => {
+        log.info('Clips AIバッチ作成WebSocket接続が確立されました');
+        // リクエストを送信
+        ws.send(JSON.stringify({
+          video_path: videoPath,
+          clips: clips,
+          output_dir: outputDir,
+          aspect_ratio: aspectRatio,
+          filename_template: filenameTemplate || "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4"
+        }));
+      });
+      
+      ws.on('message', (data: Buffer) => {
+        try {
+          const message = JSON.parse(data.toString());
+          
+          if (message.type === 'progress') {
+            // 進捗情報をフロントエンドに送信
+            if (mainWindow) {
+              mainWindow.webContents.send('clipsai-batch-progress', {
+                percent: message.percent || 0,
+                message: message.message || '処理中...',
+                completed: message.completed || 0,
+                total: message.total || 0,
+                current: message.current || ''
+              });
+            }
+          } else if (message.type === 'complete') {
+            if (message.paths) {
+              log.info('Clips AIバッチクリップ作成が完了しました:', { count: message.count });
+              ws.close();
+              resolve(message.paths);
+            } else {
+              log.error('バッチクリップ作成完了しましたが、パスが取得できませんでした');
+              ws.close();
+              reject(new Error('バッチクリップ作成完了しましたが、パスが取得できませんでした'));
+            }
+          } else if (message.type === 'error') {
+            log.error('Clips AIバッチクリップ作成エラー:', message.error);
+            ws.close();
+            reject(new Error(message.error || 'バッチクリップ作成に失敗しました'));
+          }
+        } catch (error: any) {
+          log.error('WebSocketメッセージの解析エラー:', error);
+          ws.close();
+          reject(new Error(`メッセージ解析エラー: ${error.message}`));
+        }
+      });
+      
+      ws.on('error', (error: any) => {
+        log.error('WebSocketエラー:', error);
+        reject(new Error(`WebSocket接続エラー: ${error.message}`));
+      });
+      
+      ws.on('close', () => {
+        log.info('Clips AIバッチ作成WebSocket接続が閉じられました');
+      });
     });
-    log.info('Clips AIバッチクリップ作成が完了しました:', { count: result.count });
-    return result.paths;
   } catch (error: any) {
     log.error('Clips AIバッチクリップ作成エラー:', error);
     throw new Error(`バッチクリップ作成に失敗しました: ${error.message}`);

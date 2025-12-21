@@ -22,6 +22,7 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
   const [selectedClips, setSelectedClips] = useState<Set<number>>(new Set());
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0, current: '' });
+  const [detectionProgress, setDetectionProgress] = useState({ percent: 0, message: '' });
   const [minDuration, setMinDuration] = useState(5.0);
   const [maxDuration, setMaxDuration] = useState(60.0);
 
@@ -41,9 +42,21 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
     setIsDetecting(true);
     setClips([]);
     setSelectedClips(new Set());
+    setDetectionProgress({ percent: 0, message: '準備中...' });
+
+    // 進捗通知リスナーを設定
+    const electronAPI = (window as any).electronAPI;
+    const progressHandler = (progress: any) => {
+      setDetectionProgress({
+        percent: progress.percent || 0,
+        message: progress.message || '処理中...'
+      });
+      logger.info('[ClipsAIPanel] 進捗:', progress);
+    };
+    
+    electronAPI.onClipsAIProgress(progressHandler);
 
     try {
-      const electronAPI = (window as any).electronAPI;
       logger.info('[ClipsAIPanel] クリップ検出を開始:', { videoPath: actualVideoPath, minDuration, maxDuration });
       
       const detectedClips = await electronAPI.findClipsWithClipsAI(
@@ -66,6 +79,8 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
       alert(`クリップ検出に失敗しました: ${error.message}`);
     } finally {
       setIsDetecting(false);
+      setDetectionProgress({ percent: 0, message: '' });
+      // 進捗リスナーをクリーンアップ（必要に応じて）
     }
   };
 
@@ -108,9 +123,20 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
     setIsExporting(true);
     setExportProgress({ completed: 0, total: selectedClips.size, current: '準備中...' });
 
+    // 進捗通知リスナーを設定
+    const electronAPI = (window as any).electronAPI;
+    const progressHandler = (progress: any) => {
+      setExportProgress({
+        completed: progress.completed || 0,
+        total: progress.total || selectedClips.size,
+        current: progress.current || progress.message || '処理中...'
+      });
+      logger.info('[ClipsAIPanel] バッチエクスポート進捗:', progress);
+    };
+    
+    electronAPI.onClipsAIBatchProgress(progressHandler);
+
     try {
-      const electronAPI = (window as any).electronAPI;
-      
       // 選択されたクリップを取得
       const clipsToExport = clips.filter(clip => selectedClips.has(clip.id));
       
@@ -124,7 +150,7 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
         outputDir 
       });
 
-      // Clips AIのバッチ作成APIを呼び出し
+      // Clips AIのバッチ作成APIを呼び出し（WebSocket経由で進捗通知付き）
       const outputPaths = await electronAPI.batchCreateClipsWithClipsAI(
         actualVideoPath,
         clipsToExport,
@@ -204,7 +230,29 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
 
       {isDetecting && (
         <div style={{ padding: '1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', marginBottom: '1rem' }}>
-          <p>文字起こしとクリップ検出を実行中です。しばらくお待ちください...</p>
+          <div style={{ marginBottom: '0.5rem' }}>
+            <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+              {detectionProgress.message || '処理中...'}
+            </p>
+            <div style={{ 
+              width: '100%', 
+              height: '8px', 
+              backgroundColor: 'var(--bg-primary)', 
+              borderRadius: '4px',
+              overflow: 'hidden'
+            }}>
+              <div style={{
+                width: `${detectionProgress.percent}%`,
+                height: '100%',
+                backgroundColor: 'var(--accent)',
+                transition: 'width 0.3s ease',
+                borderRadius: '4px'
+              }} />
+            </div>
+            <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)', textAlign: 'right' }}>
+              {Math.round(detectionProgress.percent)}%
+            </p>
+          </div>
         </div>
       )}
 
@@ -289,9 +337,31 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
             </button>
           </div>
 
-          {isExporting && exportProgress.current && (
-            <div style={{ marginTop: '0.5rem', padding: '0.75rem', backgroundColor: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', fontSize: '0.875rem' }}>
-              {exportProgress.current}
+          {isExporting && (
+            <div style={{ marginTop: '0.5rem', padding: '0.75rem', backgroundColor: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ marginBottom: '0.5rem' }}>
+                <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.875rem', color: 'var(--text-secondary)' }}>
+                  {exportProgress.current || 'エクスポート中...'}
+                </p>
+                <div style={{ 
+                  width: '100%', 
+                  height: '8px', 
+                  backgroundColor: 'var(--bg-primary)', 
+                  borderRadius: '4px',
+                  overflow: 'hidden'
+                }}>
+                  <div style={{
+                    width: `${exportProgress.total > 0 ? (exportProgress.completed / exportProgress.total) * 100 : 0}%`,
+                    height: '100%',
+                    backgroundColor: 'var(--accent)',
+                    transition: 'width 0.3s ease',
+                    borderRadius: '4px'
+                  }} />
+                </div>
+                <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-secondary)', textAlign: 'right' }}>
+                  {exportProgress.completed} / {exportProgress.total} ({exportProgress.total > 0 ? Math.round((exportProgress.completed / exportProgress.total) * 100) : 0}%)
+                </p>
+              </div>
             </div>
           )}
         </div>

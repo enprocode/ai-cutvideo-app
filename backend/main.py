@@ -623,6 +623,10 @@ async def find_clips(request: FindClipsRequest):
         return {"status": "success", "clips": clips}
     except Exception as e:
         logger.error(f"クリップ検出エラー: {e}", exc_info=True)
+        from clipsai_service import ClipsAIError
+        if isinstance(e, ClipsAIError):
+            error_detail = e.to_dict()
+            raise HTTPException(status_code=500, detail=error_detail)
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/clipsai/create-clip")
@@ -642,6 +646,10 @@ async def create_clip(request: CreateClipRequest):
         return {"status": "success", "path": result_path}
     except Exception as e:
         logger.error(f"クリップ作成エラー: {e}", exc_info=True)
+        from clipsai_service import ClipsAIError
+        if isinstance(e, ClipsAIError):
+            error_detail = e.to_dict()
+            raise HTTPException(status_code=500, detail=error_detail)
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/clipsai/batch-create-clips")
@@ -661,7 +669,65 @@ async def batch_create_clips(request: BatchCreateClipsRequest):
         return {"status": "success", "paths": output_paths, "count": len(output_paths)}
     except Exception as e:
         logger.error(f"バッチクリップ作成エラー: {e}", exc_info=True)
+        from clipsai_service import ClipsAIError
+        if isinstance(e, ClipsAIError):
+            error_detail = e.to_dict()
+            raise HTTPException(status_code=500, detail=error_detail)
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.websocket("/ws/clipsai/batch-create-clips")
+async def batch_create_clips_websocket(websocket: WebSocket):
+    """WebSocket経由でバッチクリップ作成（進捗通知付き）"""
+    await websocket.accept()
+    try:
+        data = await websocket.receive_json()
+        video_path = data.get('video_path')
+        clips = data.get('clips', [])
+        output_dir = data.get('output_dir')
+        aspect_ratio = data.get('aspect_ratio')
+        filename_template = data.get('filename_template', "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4")
+        
+        if not video_path or not clips or not output_dir:
+            await websocket.send_json({"type": "error", "error": "video_path, clips, output_dirが必要です"})
+            await websocket.close()
+            return
+        
+        from clipsai_service import get_clipsai_service
+        service = get_clipsai_service()
+        
+        # 進捗通知コールバック
+        async def progress_callback(progress: dict):
+            await websocket.send_json({
+                "type": "progress",
+                "percent": progress.get("percent", 0),
+                "message": progress.get("message", ""),
+                "completed": progress.get("completed", 0),
+                "total": progress.get("total", 0),
+                "current": progress.get("current", "")
+            })
+        
+        # 進捗通知を送信しながら処理
+        aspect_ratio_tuple = tuple(aspect_ratio) if aspect_ratio else None
+        output_paths = await service.batch_create_clips(
+            video_path,
+            clips,
+            output_dir,
+            aspect_ratio_tuple,
+            filename_template,
+            progress_callback=progress_callback
+        )
+        
+        await websocket.send_json({
+            "type": "complete",
+            "paths": output_paths,
+            "count": len(output_paths)
+        })
+        
+    except Exception as e:
+        logger.error(f"バッチクリップ作成WebSocketエラー: {e}", exc_info=True)
+        await websocket.send_json({"type": "error", "error": str(e)})
+    finally:
+        await websocket.close()
 
 @app.websocket("/ws/clipsai/find-clips")
 async def find_clips_websocket(websocket: WebSocket):
@@ -681,9 +747,21 @@ async def find_clips_websocket(websocket: WebSocket):
         from clipsai_service import get_clipsai_service
         service = get_clipsai_service()
         
+        # 進捗通知コールバック
+        async def progress_callback(progress: dict):
+            await websocket.send_json({
+                "type": "progress",
+                "percent": progress.get("percent", 0),
+                "message": progress.get("message", "")
+            })
+        
         # 進捗通知を送信しながら処理
-        await websocket.send_json({"type": "progress", "message": "文字起こしを実行中..."})
-        clips = await service.find_clips(video_path, min_duration, max_duration)
+        clips = await service.find_clips(
+            video_path, 
+            min_duration, 
+            max_duration,
+            progress_callback=progress_callback
+        )
         
         await websocket.send_json({
             "type": "complete",

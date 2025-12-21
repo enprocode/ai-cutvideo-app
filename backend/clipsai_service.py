@@ -3,15 +3,44 @@ Clips AIとMoviePyを使用した自動切り抜き動画生成サービス
 """
 import os
 import logging
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Callable
 from pathlib import Path
 import asyncio
+from enum import Enum
+import multiprocessing
+import gc
 try:
     from moviepy import VideoFileClip  # type: ignore (moviepy 2.x)
 except ImportError:
     from moviepy.editor import VideoFileClip  # type: ignore (moviepy 1.x fallback)
 
 logger = logging.getLogger(__name__)
+
+class ClipsAIErrorType(Enum):
+    """Clips AIエラーの種類"""
+    FILE_NOT_FOUND = "file_not_found"
+    DEPENDENCY_MISSING = "dependency_missing"
+    TRANSCRIPTION_ERROR = "transcription_error"
+    CLIP_DETECTION_ERROR = "clip_detection_error"
+    VIDEO_PROCESSING_ERROR = "video_processing_error"
+    PERMISSION_ERROR = "permission_error"
+    UNKNOWN_ERROR = "unknown_error"
+
+class ClipsAIError(Exception):
+    """Clips AI専用のエラークラス"""
+    def __init__(self, error_type: ClipsAIErrorType, message: str, details: Optional[Dict[str, Any]] = None):
+        self.error_type = error_type
+        self.message = message
+        self.details = details or {}
+        super().__init__(self.message)
+    
+    def to_dict(self) -> Dict[str, Any]:
+        """エラー情報を辞書形式で返す"""
+        return {
+            "error_type": self.error_type.value,
+            "message": self.message,
+            "details": self.details
+        }
 
 # Clips AIのインポート（エラーハンドリング付き）
 _clipsai_available = False
@@ -20,9 +49,15 @@ ClipFinder = None
 Transcriber = None
 
 try:
-    from clipsai import ClipFinder, Transcriber  # type: ignore
+    # clipsaiがnamespaceパッケージの場合があるため、直接インポートを試す
+    try:
+        from clipsai import ClipFinder, Transcriber  # type: ignore
+    except (ImportError, AttributeError):
+        # 直接インポートが失敗した場合、サブモジュールからインポート
+        from clipsai.clip.clipfinder import ClipFinder  # type: ignore
+        from clipsai.transcribe.transcriber import Transcriber  # type: ignore
     _clipsai_available = True
-except ImportError as e:
+except (ImportError, AttributeError, Exception) as e:
     _clipsai_error = str(e)
     logger.warning(f"Clips AIのインポートに失敗しました: {e}")
     logger.warning("Clips AI機能を使用するには、以下をインストールしてください:")
@@ -49,7 +84,7 @@ def check_clipsai_dependencies() -> Dict[str, Any]:
     
     if not _clipsai_available:
         result["errors"].append(f"Clips AIがインポートできません: {_clipsai_error}")
-        return result
+        # clipsaiがインポートできなくても、他の依存関係はチェックする
     
     # libmagicのチェック
     try:
@@ -98,7 +133,8 @@ class ClipsAIService:
         self,
         video_path: str,
         min_clip_duration: float = 5.0,
-        max_clip_duration: float = 60.0
+        max_clip_duration: float = 60.0,
+        progress_callback: Optional[Callable[[Dict[str, Any]], Any]] = None
     ) -> List[Dict[str, Any]]:
         """
         動画から自動的にクリップを検出
@@ -112,35 +148,71 @@ class ClipsAIService:
             クリップ情報のリスト [{"start_time": float, "end_time": float, "text": str}, ...]
         """
         if not os.path.exists(video_path):
-            raise FileNotFoundError(f"動画ファイルが見つかりません: {video_path}")
+            raise ClipsAIError(
+                ClipsAIErrorType.FILE_NOT_FOUND,
+                f"動画ファイルが見つかりません: {video_path}",
+                {"video_path": video_path}
+            )
         
         logger.info(f"Clips AIでクリップ検出を開始: {video_path}")
+        
+        # 進捗通知を送信
+        if progress_callback:
+            await progress_callback({"percent": 0, "message": "クリップ検出を開始しています..."})
         
         # 非同期で実行（重い処理のため）
         loop = asyncio.get_event_loop()
         
         # 1. 文字起こし
         logger.info("文字起こしを実行中...")
-        transcription = await loop.run_in_executor(
-            None,
-            lambda: self.transcriber.transcribe(audio_file_path=video_path)
-        )
+        if progress_callback:
+            await progress_callback({"percent": 10, "message": "文字起こしを実行中..."})
+        
+        try:
+            transcription = await loop.run_in_executor(
+                None,
+                lambda: self.transcriber.transcribe(audio_file_path=video_path)
+            )
+        except Exception as e:
+            logger.error(f"文字起こしエラー: {e}", exc_info=True)
+            raise ClipsAIError(
+                ClipsAIErrorType.TRANSCRIPTION_ERROR,
+                f"文字起こしに失敗しました: {str(e)}",
+                {"video_path": video_path, "original_error": str(e)}
+            )
         # Transcriptionオブジェクトからセンテンス情報を取得
         sentence_count = len(transcription.get_sentence_info()) if hasattr(transcription, 'get_sentence_info') else 0
         logger.info(f"文字起こし完了: {sentence_count}センテンス")
         
+        if progress_callback:
+            await progress_callback({"percent": 60, "message": f"文字起こし完了: {sentence_count}センテンス"})
+        
         # 2. クリップ検出（ClipFinderの初期化時にmin/max_durationを設定）
         logger.info("クリップを検出中...")
+        if progress_callback:
+            await progress_callback({"percent": 65, "message": "クリップを検出中..."})
+        
         # ClipFinderを初期化時にmin/max_durationを設定
         clipfinder = ClipFinder(
             min_clip_duration=int(min_clip_duration),
             max_clip_duration=int(max_clip_duration)
         )
-        clips = await loop.run_in_executor(
-            None,
-            lambda: clipfinder.find_clips(transcription=transcription)
-        )
+        try:
+            clips = await loop.run_in_executor(
+                None,
+                lambda: clipfinder.find_clips(transcription=transcription)
+            )
+        except Exception as e:
+            logger.error(f"クリップ検出エラー: {e}", exc_info=True)
+            raise ClipsAIError(
+                ClipsAIErrorType.CLIP_DETECTION_ERROR,
+                f"クリップ検出に失敗しました: {str(e)}",
+                {"original_error": str(e)}
+            )
         logger.info(f"クリップ検出完了: {len(clips)}クリップ")
+        
+        if progress_callback:
+            await progress_callback({"percent": 85, "message": f"クリップ検出完了: {len(clips)}クリップ"})
         
         # 3. クリップ情報を整形
         clip_list = []
@@ -176,6 +248,10 @@ class ClipsAIService:
             })
         
         logger.info(f"フィルタリング後: {len(clip_list)}クリップ")
+        
+        if progress_callback:
+            await progress_callback({"percent": 100, "message": f"完了: {len(clip_list)}クリップを検出しました"})
+        
         return clip_list
     
     async def create_clip(
@@ -200,12 +276,23 @@ class ClipsAIService:
             出力ファイルのパス
         """
         if not os.path.exists(video_path):
-            raise FileNotFoundError(f"動画ファイルが見つかりません: {video_path}")
+            raise ClipsAIError(
+                ClipsAIErrorType.FILE_NOT_FOUND,
+                f"動画ファイルが見つかりません: {video_path}",
+                {"video_path": video_path}
+            )
         
         # 出力ディレクトリを作成
         output_dir = os.path.dirname(output_path)
-        if output_dir and not os.path.exists(output_dir):
-            os.makedirs(output_dir, exist_ok=True)
+        if output_dir:
+            try:
+                os.makedirs(output_dir, exist_ok=True)
+            except PermissionError as e:
+                raise ClipsAIError(
+                    ClipsAIErrorType.PERMISSION_ERROR,
+                    f"出力ディレクトリの作成に失敗しました: {output_dir}",
+                    {"output_dir": output_dir, "original_error": str(e)}
+                )
         
         logger.info(f"クリップ作成中: {start_time:.1f}秒 ～ {end_time:.1f}秒 → {output_path}")
         
@@ -213,42 +300,72 @@ class ClipsAIService:
         loop = asyncio.get_event_loop()
         
         def process_clip():
-            # MoviePyで動画を読み込み
-            video = VideoFileClip(video_path)
-            
-            # クリップを切り抜き
-            clip = video.subclip(start_time, end_time)
-            
-            # アスペクト比を変更（指定されている場合）
-            if aspect_ratio:
-                target_width, target_height = aspect_ratio
-                # クロップしてアスペクト比を変更
-                clip = clip.crop(
-                    x_center=clip.w / 2,
-                    y_center=clip.h / 2,
-                    width=min(clip.w, clip.h * target_width / target_height),
-                    height=min(clip.h, clip.w * target_height / target_width)
+            video = None
+            clip = None
+            try:
+                # MoviePyで動画を読み込み
+                video = VideoFileClip(video_path)
+                
+                # クリップを切り抜き
+                clip = video.subclip(start_time, end_time)
+                
+                # アスペクト比を変更（指定されている場合）
+                if aspect_ratio:
+                    target_width, target_height = aspect_ratio
+                    # クロップしてアスペクト比を変更
+                    clip = clip.crop(
+                        x_center=clip.w / 2,
+                        y_center=clip.h / 2,
+                        width=min(clip.w, clip.h * target_width / target_height),
+                        height=min(clip.h, clip.w * target_height / target_width)
+                    )
+                    # リサイズ
+                    clip = clip.resize((target_width, target_height))
+                
+                # 出力（H.264/AAC形式）
+                clip.write_videofile(
+                    output_path,
+                    codec='libx264',
+                    audio_codec='aac',
+                    preset='medium',
+                    bitrate=None,  # CRFを使用
+                    audio_bitrate='128k',
+                    fps=video.fps,
+                    logger=None  # ログを抑制
                 )
-                # リサイズ
-                clip = clip.resize((target_width, target_height))
-            
-            # 出力（H.264/AAC形式）
-            clip.write_videofile(
-                output_path,
-                codec='libx264',
-                audio_codec='aac',
-                preset='medium',
-                bitrate=None,  # CRFを使用
-                audio_bitrate='128k',
-                fps=video.fps,
-                logger=None  # ログを抑制
-            )
-            
-            # リソースを解放
-            clip.close()
-            video.close()
+            except Exception as e:
+                logger.error(f"動画処理エラー: {e}", exc_info=True)
+                raise ClipsAIError(
+                    ClipsAIErrorType.VIDEO_PROCESSING_ERROR,
+                    f"動画処理に失敗しました: {str(e)}",
+                    {"video_path": video_path, "output_path": output_path, "original_error": str(e)}
+                )
+            finally:
+                # リソースを解放
+                if clip:
+                    try:
+                        clip.close()
+                    except:
+                        pass
+                if video:
+                    try:
+                        video.close()
+                    except:
+                        pass
+                # ガベージコレクションを実行してメモリを解放
+                gc.collect()
         
-        await loop.run_in_executor(None, process_clip)
+        try:
+            await loop.run_in_executor(None, process_clip)
+        except ClipsAIError:
+            raise
+        except Exception as e:
+            logger.error(f"クリップ作成エラー: {e}", exc_info=True)
+            raise ClipsAIError(
+                ClipsAIErrorType.VIDEO_PROCESSING_ERROR,
+                f"クリップ作成に失敗しました: {str(e)}",
+                {"video_path": video_path, "output_path": output_path, "original_error": str(e)}
+            )
         
         logger.info(f"クリップ作成完了: {output_path}")
         return output_path
@@ -259,7 +376,8 @@ class ClipsAIService:
         clips: List[Dict[str, Any]],
         output_dir: str,
         aspect_ratio: Optional[Tuple[int, int]] = None,
-        filename_template: str = "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4"
+        filename_template: str = "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4",
+        progress_callback: Optional[Callable[[Dict[str, Any]], Any]] = None
     ) -> List[str]:
         """
         複数のクリップを一括で作成
@@ -275,18 +393,46 @@ class ClipsAIService:
             作成されたファイルのパスのリスト
         """
         if not os.path.exists(video_path):
-            raise FileNotFoundError(f"動画ファイルが見つかりません: {video_path}")
+            raise ClipsAIError(
+                ClipsAIErrorType.FILE_NOT_FOUND,
+                f"動画ファイルが見つかりません: {video_path}",
+                {"video_path": video_path}
+            )
         
         # 出力ディレクトリを作成
-        os.makedirs(output_dir, exist_ok=True)
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+        except PermissionError as e:
+            raise ClipsAIError(
+                ClipsAIErrorType.PERMISSION_ERROR,
+                f"出力ディレクトリの作成に失敗しました: {output_dir}",
+                {"output_dir": output_dir, "original_error": str(e)}
+            )
         
         logger.info(f"バッチクリップ作成を開始: {len(clips)}クリップ")
         
-        # 各クリップを並列処理（最大3つまで同時実行）
-        semaphore = asyncio.Semaphore(3)
+        if progress_callback:
+            await progress_callback({
+                "percent": 0,
+                "message": f"バッチエクスポートを開始: {len(clips)}クリップ",
+                "completed": 0,
+                "total": len(clips),
+                "current": ""
+            })
+        
+        # 並列処理数の決定（CPUコア数に応じて調整、最大4つまで）
+        # MoviePyはメモリを多く使用するため、CPUコア数より少なめに設定
+        cpu_count = multiprocessing.cpu_count()
+        max_workers = min(max(1, cpu_count - 1), 4)  # CPUコア数-1、最大4つ
+        logger.info(f"並列処理数: {max_workers} (CPUコア数: {cpu_count})")
+        
+        # 各クリップを並列処理
+        semaphore = asyncio.Semaphore(max_workers)
         output_paths = []
+        completed_count = 0
         
         async def create_single_clip(clip_info: Dict[str, Any], index: int):
+            nonlocal completed_count
             async with semaphore:
                 try:
                     clip_id = clip_info.get('id', index + 1)
@@ -301,6 +447,16 @@ class ClipsAIService:
                     )
                     output_path = os.path.join(output_dir, filename)
                     
+                    # 進捗通知（開始）
+                    if progress_callback:
+                        await progress_callback({
+                            "percent": int((index / len(clips)) * 100),
+                            "message": f"クリップ {clip_id}/{len(clips)} を作成中...",
+                            "completed": completed_count,
+                            "total": len(clips),
+                            "current": filename
+                        })
+                    
                     # クリップを作成
                     result_path = await self.create_clip(
                         video_path,
@@ -311,20 +467,83 @@ class ClipsAIService:
                     )
                     
                     output_paths.append(result_path)
+                    completed_count += 1
                     logger.info(f"クリップ {clip_id}/{len(clips)} 作成完了: {result_path}")
                     
-                except Exception as e:
-                    logger.error(f"クリップ作成エラー (clip {index+1}): {e}")
+                    # 定期的にガベージコレクションを実行（メモリ使用量を抑制）
+                    if completed_count % 5 == 0:
+                        gc.collect()
+                    
+                    # 進捗通知（完了）
+                    if progress_callback:
+                        await progress_callback({
+                            "percent": int((completed_count / len(clips)) * 100),
+                            "message": f"クリップ {clip_id}/{len(clips)} 作成完了",
+                            "completed": completed_count,
+                            "total": len(clips),
+                            "current": filename
+                        })
+                    
+                except ClipsAIError:
+                    # ClipsAIErrorはそのまま再発生
+                    completed_count += 1
+                    if progress_callback:
+                        await progress_callback({
+                            "percent": int((completed_count / len(clips)) * 100),
+                            "message": f"クリップ {index+1} の作成に失敗",
+                            "completed": completed_count,
+                            "total": len(clips),
+                            "current": "エラー"
+                        })
                     raise
+                except Exception as e:
+                    logger.error(f"クリップ作成エラー (clip {index+1}): {e}", exc_info=True)
+                    completed_count += 1
+                    if progress_callback:
+                        await progress_callback({
+                            "percent": int((completed_count / len(clips)) * 100),
+                            "message": f"クリップ {index+1} の作成に失敗: {str(e)}",
+                            "completed": completed_count,
+                            "total": len(clips),
+                            "current": f"エラー: {str(e)}"
+                        })
+                    # エラーをClipsAIErrorに変換
+                    raise ClipsAIError(
+                        ClipsAIErrorType.VIDEO_PROCESSING_ERROR,
+                        f"クリップ {index+1} の作成に失敗しました: {str(e)}",
+                        {"clip_index": index + 1, "clip_info": clip_info, "original_error": str(e)}
+                    )
         
         # すべてのクリップを並列処理
         tasks = [
             create_single_clip(clip, i)
             for i, clip in enumerate(clips)
         ]
-        await asyncio.gather(*tasks)
         
-        logger.info(f"バッチクリップ作成完了: {len(output_paths)}ファイル")
+        # エラーを収集して処理
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # エラーをログに記録
+        error_count = 0
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                error_count += 1
+                logger.error(f"クリップ {i+1} の処理でエラーが発生しました: {result}")
+        
+        if error_count > 0:
+            logger.warning(f"バッチクリップ作成で {error_count} 個のエラーが発生しました")
+        
+        logger.info(f"バッチクリップ作成完了: {len(output_paths)}/{len(clips)}ファイル (エラー: {error_count})")
+        
+        if progress_callback:
+            await progress_callback({
+                "percent": 100,
+                "message": f"バッチエクスポート完了: {len(output_paths)}/{len(clips)}クリップ",
+                "completed": len(output_paths),
+                "total": len(clips),
+                "current": "完了"
+            })
+        
         return output_paths
 
 # グローバルインスタンス
