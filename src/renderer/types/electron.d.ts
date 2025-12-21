@@ -32,7 +32,10 @@ export interface ElectronAPI {
   onClipsAIProgress: (callback: (progress: any) => void) => void;
   onClipsAIBatchProgress: (callback: (progress: any) => void) => void;
   getSystemFonts: () => Promise<{ success: boolean; fonts: string[]; error?: string }>;
-  findClipsWithClipsAI: (videoPath: string, minDuration: number, maxDuration: number) => Promise<Array<{ id: number; start_time: number; end_time: number; duration: number; text: string }>>;
+  findClipsWithClipsAI: (videoPath: string, minDuration: number, maxDuration: number) => Promise<{
+    clips: Array<{ id: number; start_time: number; end_time: number; duration: number; text: string }>;
+    transcription: Array<{ text: string; start: number; end: number }>;
+  }>;
   batchCreateClipsWithClipsAI: (videoPath: string, clips: any[], outputDir: string, aspectRatio?: number[], filenameTemplate?: string) => Promise<string[]>;
 }
 

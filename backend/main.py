@@ -615,12 +615,16 @@ async def find_clips(request: FindClipsRequest):
     try:
         from clipsai_service import get_clipsai_service
         service = get_clipsai_service()
-        clips = await service.find_clips(
+        result = await service.find_clips(
             request.video_path,
             request.min_clip_duration,
             request.max_clip_duration
         )
-        return {"status": "success", "clips": clips}
+        return {
+            "status": "success",
+            "clips": result.get("clips", []),
+            "transcription": result.get("transcription", [])
+        }
     except Exception as e:
         logger.error(f"クリップ検出エラー: {e}", exc_info=True)
         from clipsai_service import ClipsAIError
@@ -756,7 +760,7 @@ async def find_clips_websocket(websocket: WebSocket):
             })
         
         # 進捗通知を送信しながら処理
-        clips = await service.find_clips(
+        result = await service.find_clips(
             video_path, 
             min_duration, 
             max_duration,
@@ -765,7 +769,8 @@ async def find_clips_websocket(websocket: WebSocket):
         
         await websocket.send_json({
             "type": "complete",
-            "clips": clips
+            "clips": result.get("clips", []),
+            "transcription": result.get("transcription", [])
         })
         
     except Exception as e:

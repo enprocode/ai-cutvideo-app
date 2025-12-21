@@ -135,7 +135,7 @@ class ClipsAIService:
         min_clip_duration: float = 5.0,
         max_clip_duration: float = 60.0,
         progress_callback: Optional[Callable[[Dict[str, Any]], Any]] = None
-    ) -> List[Dict[str, Any]]:
+    ) -> Dict[str, Any]:
         """
         動画から自動的にクリップを検出
         
@@ -145,7 +145,11 @@ class ClipsAIService:
             max_clip_duration: 最大クリップ長（秒）
         
         Returns:
-            クリップ情報のリスト [{"start_time": float, "end_time": float, "text": str}, ...]
+            辞書形式でクリップ情報と文字起こし結果を返す
+            {
+                "clips": [{"id": int, "start_time": float, "end_time": float, "duration": float, "text": str}, ...],
+                "transcription": [{"text": str, "start": float, "end": float}, ...]
+            }
         """
         if not os.path.exists(video_path):
             raise ClipsAIError(
@@ -249,10 +253,37 @@ class ClipsAIService:
         
         logger.info(f"フィルタリング後: {len(clip_list)}クリップ")
         
+        # 4. 文字起こし結果をTranscriptionSegment形式に変換
+        transcription_segments = []
+        try:
+            sentence_info = transcription.get_sentence_info()
+            for sentence in sentence_info:
+                transcription_segments.append({
+                    "text": sentence.get("sentence", ""),
+                    "start": sentence.get("start", 0.0),
+                    "end": sentence.get("end", 0.0)
+                })
+            logger.info(f"文字起こし結果を変換: {len(transcription_segments)}セグメント")
+        except Exception as e:
+            logger.warning(f"文字起こし結果の変換エラー: {e}")
+            # フォールバック: 全文を1つのセグメントとして返す
+            try:
+                if hasattr(transcription, 'text') and transcription.text:
+                    transcription_segments.append({
+                        "text": transcription.text,
+                        "start": 0.0,
+                        "end": 0.0
+                    })
+            except:
+                pass
+        
         if progress_callback:
             await progress_callback({"percent": 100, "message": f"完了: {len(clip_list)}クリップを検出しました"})
         
-        return clip_list
+        return {
+            "clips": clip_list,
+            "transcription": transcription_segments
+        }
     
     async def create_clip(
         self,

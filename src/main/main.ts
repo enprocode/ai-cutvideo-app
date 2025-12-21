@@ -364,9 +364,15 @@ ipcMain.handle('clipsai-find-clips', async (_, videoPath: string, minDuration: n
             }
           } else if (message.type === 'complete') {
             if (message.clips) {
-              log.info('Clips AIクリップ検出が完了しました:', { clips: message.clips.length });
+              log.info('Clips AIクリップ検出が完了しました:', { 
+                clips: message.clips.length,
+                transcription: message.transcription?.length || 0
+              });
               ws.close();
-              resolve(message.clips);
+              resolve({
+                clips: message.clips,
+                transcription: message.transcription || []
+              });
             } else {
               log.error('クリップ検出完了しましたが、クリップが取得できませんでした');
               ws.close();

@@ -14,9 +14,10 @@ interface ClipsAIPanelProps {
   videoPath: string;
   projectFolders?: { videos: string; transcriptions: string; analysis: string; exports: string } | null;
   onClipsDetected?: (clips: Clip[]) => void;
+  onTranscriptionDetected?: (transcription: Array<{ text: string; start: number; end: number }>) => void;
 }
 
-export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetected }: ClipsAIPanelProps) {
+export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetected, onTranscriptionDetected }: ClipsAIPanelProps) {
   const [isDetecting, setIsDetecting] = useState(false);
   const [clips, setClips] = useState<Clip[]>([]);
   const [selectedClips, setSelectedClips] = useState<Set<number>>(new Set());
@@ -59,13 +60,19 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
     try {
       logger.info('[ClipsAIPanel] クリップ検出を開始:', { videoPath: actualVideoPath, minDuration, maxDuration });
       
-      const detectedClips = await electronAPI.findClipsWithClipsAI(
+      const result = await electronAPI.findClipsWithClipsAI(
         actualVideoPath,
         minDuration,
         maxDuration
       );
 
-      logger.info('[ClipsAIPanel] クリップ検出完了:', { count: detectedClips.length });
+      const detectedClips = result.clips || [];
+      const transcription = result.transcription || [];
+
+      logger.info('[ClipsAIPanel] クリップ検出完了:', { 
+        clipsCount: detectedClips.length,
+        transcriptionCount: transcription.length
+      });
       setClips(detectedClips);
       
       // すべてのクリップを選択状態にする
@@ -73,6 +80,12 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
       
       if (onClipsDetected) {
         onClipsDetected(detectedClips);
+      }
+
+      // 文字起こし結果を親コンポーネントに渡す
+      if (onTranscriptionDetected && transcription.length > 0) {
+        logger.info('[ClipsAIPanel] 文字起こし結果を親コンポーネントに渡します:', transcription.length);
+        onTranscriptionDetected(transcription);
       }
     } catch (error: any) {
       logger.error('[ClipsAIPanel] クリップ検出エラー:', error);

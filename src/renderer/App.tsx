@@ -432,13 +432,56 @@ function App() {
                             // または別の状態として管理
                             logger.info('[App] Clips AIでクリップを検出しました:', clips.length);
                           }}
+                          onTranscriptionDetected={(transcription) => {
+                            // Clips AIの文字起こし結果を通常の文字起こしとして保存
+                            setTranscription(transcription);
+                            logger.info('[App] Clips AIの文字起こし結果を保存しました:', transcription.length);
+                            
+                            // localStorageにも保存
+                            try {
+                              localStorage.setItem(`transcription_${videoPath}`, JSON.stringify(transcription));
+                              logger.info('[App] 文字起こしデータをlocalStorageに保存しました');
+                            } catch (error) {
+                              logger.warn('[App] 文字起こしデータの保存に失敗しました:', error);
+                            }
+                          }}
                         />
                       </div>
                     </div>
                   ) : (
-                    <div className="empty-state">
-                      <p>文字起こしデータがありません。</p>
-                      <p>「メディア」タブで動画を読み込み、文字起こしを実行してください。</p>
+                    <div className="analysis-panels">
+                      <div className="panel-section">
+                        <div className="empty-state">
+                          <p>文字起こしデータがありません。</p>
+                          <p>「メディア」タブで動画を読み込み、文字起こしを実行してください。</p>
+                        </div>
+                      </div>
+                      {videoPath && (
+                        <div className="panel-section">
+                          <ClipsAIPanel 
+                            videoPath={videoPath}
+                            projectFolders={projectFolders}
+                            onClipsDetected={(clips) => {
+                              // 検出されたクリップを既存のcutsに追加（オプション）
+                              // または別の状態として管理
+                              logger.info('[App] Clips AIでクリップを検出しました:', clips.length);
+                            }}
+                            onTranscriptionDetected={(transcription) => {
+                              // Clips AIの文字起こし結果を通常の文字起こしとして保存
+                              setTranscription(transcription);
+                              logger.info('[App] Clips AIの文字起こし結果を保存しました:', transcription.length);
+                              
+                              // localStorageにも保存
+                              try {
+                                localStorage.setItem(`transcription_${videoPath}`, JSON.stringify(transcription));
+                                logger.info('[App] 文字起こしデータをlocalStorageに保存しました');
+                              } catch (error) {
+                                logger.warn('[App] 文字起こしデータの保存に失敗しました:', error);
+                              }
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
