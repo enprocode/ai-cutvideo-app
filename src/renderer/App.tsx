@@ -18,6 +18,7 @@ import ProjectManager from '@/renderer/components/ProjectManager';
 import Tabs from '@/renderer/components/Tabs';
 import { TranscriptionSegment, VideoCut, TextStyle, TextOverlayItem, ExportSettings as ExportSettingsType } from '@/shared/types';
 import { logger } from '@/renderer/utils/logger';
+import { sanitizeFilename } from '@/renderer/utils/filename';
 
 function App() {
   const [videoPath, setVideoPath] = useState<string>('');
@@ -186,7 +187,7 @@ function App() {
         let outputPath: string;
         if (projectFolders) {
           const videoInfo = JSON.parse(localStorage.getItem(`youtube_info_${videoPath}`) || '{}');
-          const videoName = (videoInfo.info?.title || 'video').replace(/[^\w\s-]/g, '').substring(0, 100);
+          const videoName = sanitizeFilename(videoInfo.info?.title || 'video');
           const timestamp = `${Math.floor(cut.start)}_${Math.floor(cut.end)}`;
           outputPath = `${projectFolders.exports}/${videoName}_${timestamp}.mp4`;
         } else {
@@ -306,78 +307,169 @@ function App() {
           
           {activeTab === 'media' && (
             <div className="tab-content">
-              <div className="media-tab">
-                <div className="media-section">
-                  <VideoPlayer 
-                    videoRef={videoRef} 
-                    src={videoUrl}
-                    textOverlayItems={textOverlayItems}
-                    textStyle={textStyle}
-                  />
-                  
-                  <div className="controls">
-                    <button onClick={handleTranscribe} disabled={isTranscribing} className="btn-primary">
-                      {isTranscribing ? '文字起こし中...' : '文字起こし開始'}
-                    </button>
-                    <button onClick={() => {
-                      setVideoPath('');
-                      setVideoUrl('');
-                      setTranscription([]);
-                      setCuts([]);
-                    }} className="btn-secondary">
-                      別の動画を読み込む
-                    </button>
+              <div className="media-tab-layout">
+                <div className="media-main">
+                  <div className="media-section">
+                    <VideoPlayer 
+                      videoRef={videoRef} 
+                      src={videoUrl}
+                      textOverlayItems={textOverlayItems}
+                      textStyle={textStyle}
+                    />
                   </div>
-
-                  {isTranscribing && (
-                    <ProgressIndicator progress={transcriptionProgress} message={transcriptionStatus} />
-                  )}
                 </div>
 
+                <div className="right-sidebar">
+                  <div className="panel-section">
+                    <h3 className="panel-title">操作</h3>
+                    <div className="controls-vertical">
+                      <button onClick={handleTranscribe} disabled={isTranscribing} className="btn-primary" style={{ width: '100%' }}>
+                        {isTranscribing ? '文字起こし中...' : '文字起こし開始'}
+                      </button>
+                      <button onClick={() => {
+                        setVideoPath('');
+                        setVideoUrl('');
+                        setTranscription([]);
+                        setCuts([]);
+                      }} className="btn-secondary" style={{ width: '100%' }}>
+                        別の動画を読み込む
+                      </button>
+                    </div>
+
+                    {isTranscribing && (
+                      <div style={{ marginTop: '1rem' }}>
+                        <ProgressIndicator progress={transcriptionProgress} message={transcriptionStatus} />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="panel-section">
+                    <h3 className="panel-title">動画情報</h3>
+                    <div className="video-info">
+                      {videoPath && (
+                        <div className="info-item">
+                          <span className="info-label">ファイル:</span>
+                          <span className="info-value">{videoPath.split(/[/\\]/).pop() || videoPath}</span>
+                        </div>
+                      )}
+                      {transcription.length > 0 && (
+                        <div className="info-item">
+                          <span className="info-label">文字起こしセグメント:</span>
+                          <span className="info-value">{transcription.length}個</span>
+                        </div>
+                      )}
+                      {cuts.length > 0 && (
+                        <div className="info-item">
+                          <span className="info-label">切り抜き数:</span>
+                          <span className="info-value">{cuts.length}個</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  
+                  {transcription.length > 0 && (
+                    <div className="panel-section">
+                      <h3 className="panel-title">文字起こし統計</h3>
+                      <div className="transcription-stats">
+                        <div className="stat-item">
+                          <span className="stat-label">総文字数:</span>
+                          <span className="stat-value">{transcription.reduce((sum, seg) => sum + (seg.text?.length || 0), 0)}文字</span>
+                        </div>
+                        <div className="stat-item">
+                          <span className="stat-label">平均セグメント長:</span>
+                          <span className="stat-value">{transcription.length > 0 ? Math.round(transcription.reduce((sum, seg) => sum + (seg.text?.length || 0), 0) / transcription.length) : 0}文字</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="panel-section">
+                    <RateLimitIndicator />
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
           {activeTab === 'analysis' && (
             <div className="tab-content">
-              <div className="analysis-tab">
-                {transcription.length > 0 ? (
-                  <div className="analysis-panels">
-                    <div className="panel-section">
-                      <TranscriptionView
-                        segments={transcription}
-                        videoPath={videoPath}
-                        onSegmentClick={(start) => {
-                          videoRef.current!.currentTime = start;
-                        }}
-                        onTranscriptionLoad={(loadedTranscription, loadedVideoPath) => {
-                          setTranscription(loadedTranscription);
-                          if (loadedVideoPath !== videoPath) {
-                            handleVideoLoad(loadedVideoPath, false);
-                          }
-                        }}
-                      />
+              <div className="analysis-tab-layout">
+                <div className="analysis-main">
+                  {transcription.length > 0 ? (
+                    <div className="analysis-panels">
+                      <div className="panel-section">
+                        <TranscriptionView
+                          segments={transcription}
+                          videoPath={videoPath}
+                          onSegmentClick={(start) => {
+                            videoRef.current!.currentTime = start;
+                          }}
+                          onTranscriptionLoad={(loadedTranscription, loadedVideoPath) => {
+                            setTranscription(loadedTranscription);
+                            if (loadedVideoPath !== videoPath) {
+                              handleVideoLoad(loadedVideoPath, false);
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="panel-section">
+                        <AISceneDetector 
+                          transcription={transcription} 
+                          videoPath={videoPath}
+                          onCutAdd={setCuts}
+                          onHighlightsLoad={(highlights) => {
+                            // 必要に応じて処理
+                          }}
+                        />
+                      </div>
                     </div>
-                    <div className="panel-section">
-                      <AISceneDetector 
-                        transcription={transcription} 
-                        videoPath={videoPath}
-                        onCutAdd={setCuts}
-                        onHighlightsLoad={(highlights) => {
-                          // 必要に応じて処理
-                        }}
-                      />
+                  ) : (
+                    <div className="empty-state">
+                      <p>文字起こしデータがありません。</p>
+                      <p>「メディア」タブで動画を読み込み、文字起こしを実行してください。</p>
                     </div>
+                  )}
+                </div>
+
+                <div className="right-sidebar">
+                  <div className="panel-section">
+                    <h3 className="panel-title">分析統計</h3>
+                    {transcription.length > 0 ? (
+                      <div className="analysis-stats">
+                        <div className="stat-item">
+                          <span className="stat-label">総セグメント数:</span>
+                          <span className="stat-value">{transcription.length}個</span>
+                        </div>
+                        <div className="stat-item">
+                          <span className="stat-label">総文字数:</span>
+                          <span className="stat-value">{transcription.reduce((sum, seg) => sum + (seg.text?.length || 0), 0)}文字</span>
+                        </div>
+                        <div className="stat-item">
+                          <span className="stat-label">動画の長さ:</span>
+                          <span className="stat-value">
+                            {videoRef.current?.duration 
+                              ? `${Math.floor(videoRef.current.duration / 60)}分${Math.floor(videoRef.current.duration % 60)}秒`
+                              : '不明'}
+                          </span>
+                        </div>
+                        {cuts.length > 0 && (
+                          <div className="stat-item">
+                            <span className="stat-label">検出された切り抜き:</span>
+                            <span className="stat-value">{cuts.length}個</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="empty-state-small">
+                        <p>文字起こしデータがありません</p>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="empty-state">
-                    <p>文字起こしデータがありません。</p>
-                    <p>「メディア」タブで動画を読み込み、文字起こしを実行してください。</p>
+
+                  <div className="panel-section">
+                    <RateLimitIndicator />
                   </div>
-                )}
-                
-                {/* Gemini API使用状況を分析タブ内に表示 */}
-                <RateLimitIndicator />
+                </div>
               </div>
             </div>
           )}
@@ -434,33 +526,66 @@ function App() {
 
           {activeTab === 'export' && (
             <div className="tab-content">
-              <div className="export-tab">
-                {cuts.length > 0 ? (
-                  <>
-                    <div className="panel-section">
-                      <BatchExportPanel
-                        cuts={cuts}
-                        inputPath={videoPath}
-                        projectFolders={projectFolders}
-                        exportSettings={exportSettings}
-                      />
+              <div className="export-tab-layout">
+                <div className="export-main">
+                  {cuts.length > 0 ? (
+                    <>
+                      <div className="panel-section">
+                        <BatchExportPanel
+                          cuts={cuts}
+                          inputPath={videoPath}
+                          projectFolders={projectFolders}
+                          exportSettings={exportSettings}
+                        />
+                      </div>
+                      <div className="panel-section">
+                        <ExportSettings
+                          settings={exportSettings}
+                          onSettingsChange={setExportSettings}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="empty-state">
+                      <p>切り抜きを追加すると、エクスポート設定が表示されます。</p>
+                      <p>「編集」タブで切り抜きを作成してください。</p>
                     </div>
+                  )}
+                </div>
+
+                <div className="right-sidebar">
+                  {cuts.length > 0 && (
                     <div className="panel-section">
-                      <ExportSettings
-                        settings={exportSettings}
-                        onSettingsChange={setExportSettings}
-                      />
+                      <h3 className="panel-title">エクスポート情報</h3>
+                      <div className="export-info">
+                        <div className="info-item">
+                          <span className="info-label">切り抜き数:</span>
+                          <span className="info-value">{cuts.length}個</span>
+                        </div>
+                        <div className="info-item">
+                          <span className="info-label">解像度:</span>
+                          <span className="info-value">{exportSettings.resolution}</span>
+                        </div>
+                        <div className="info-item">
+                          <span className="info-label">ビットレート:</span>
+                          <span className="info-value">{exportSettings.bitrate}</span>
+                        </div>
+                        <div className="info-item">
+                          <span className="info-label">フレームレート:</span>
+                          <span className="info-value">{exportSettings.framerate}fps</span>
+                        </div>
+                        <div className="info-item">
+                          <span className="info-label">音声品質:</span>
+                          <span className="info-value">{exportSettings.audioQuality}kbps</span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="panel-section">
-                      <TemplateManager onTemplateLoad={handleTemplateLoad} />
-                    </div>
-                  </>
-                ) : (
-                  <div className="empty-state">
-                    <p>切り抜きを追加すると、エクスポート設定が表示されます。</p>
-                    <p>「編集」タブで切り抜きを作成してください。</p>
+                  )}
+
+                  <div className="panel-section">
+                    <TemplateManager onTemplateLoad={handleTemplateLoad} />
                   </div>
-                )}
+                </div>
               </div>
             </div>
           )}

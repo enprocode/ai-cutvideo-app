@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { VideoCut, ExportSettings as ExportSettingsType } from '@/shared/types';
 import { logger } from '@/renderer/utils/logger';
+import { sanitizeFilename } from '@/renderer/utils/filename';
 
 interface BatchExportPanelProps {
   cuts: VideoCut[];
@@ -59,7 +60,7 @@ export default function BatchExportPanel({ cuts, inputPath, onExportComplete, pr
           let outputPath: string;
           if (projectFolders) {
             const videoInfo = JSON.parse(localStorage.getItem(`youtube_info_${inputPath}`) || '{}');
-            const videoName = (videoInfo.info?.title || 'video').replace(/[^\w\s-]/g, '').substring(0, 100);
+            const videoName = sanitizeFilename(videoInfo.info?.title || 'video');
             const timestamp = `${Math.floor(cut.start)}_${Math.floor(cut.end)}`;
             outputPath = `${projectFolders.exports}/${videoName}_${timestamp}.mp4`;
           } else {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { logger } from '@/renderer/utils/logger';
+import { sanitizeFilename } from '@/renderer/utils/filename';
 import ProgressIndicator from './ProgressIndicator';
 
 interface VideoInputProps {
@@ -127,13 +128,14 @@ export default function VideoInput({ onVideoLoad, onLoadingChange, projectFolder
         // 字幕がない場合: 動画をダウンロードする
         // 保存先を決定（プロジェクトフォルダがあれば使用、なければ選択ダイアログ）
         let savePath: string | null = null;
+        // ファイル名を安全に変換（動画タイトルをできるだけ保持）
+        const safeTitle = sanitizeFilename(info.title);
+        
         if (projectFolders) {
           // プロジェクトフォルダのvideosフォルダを使用
-          const safeTitle = info.title.replace(/[^\w\s-]/g, '').substring(0, 100);
           savePath = `${projectFolders.videos}/${safeTitle}.mp4`;
         } else {
           // プロジェクトフォルダがない場合は選択ダイアログを表示
-          const safeTitle = info.title.replace(/[^\w\s-]/g, '').substring(0, 100);
           const defaultFilename = `${safeTitle}.mp4`;
           savePath = await (window as any).electronAPI.selectSavePath(defaultFilename);
 
