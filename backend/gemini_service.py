@@ -19,68 +19,126 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # レート制限管理
+# 公式ドキュメント: https://ai.google.dev/gemini-api/docs/rate-limits?hl=ja
+# レート制限は3つのディメンションで測定される:
+# - RPM (Requests Per Minute): 1分あたりのリクエスト数
+# - TPM (Tokens Per Minute): 1分あたりの入力トークン数
+# - RPD (Requests Per Day): 1日あたりのリクエスト数
 class RateLimiter:
-    """Gemini APIのレート制限を管理"""
+    """Gemini APIのレート制限を管理
+    
+    公式ドキュメントに基づくレート制限:
+    - 無料枠の制限はモデルによって異なる
+    - Gemini 2.5 Flashの場合、一般的な無料枠の制限:
+      * RPM: 15-60 (モデルによって異なる)
+      * TPM: 32,000-1,000,000 (モデルによって異なる)
+      * RPD: 1,500 (一般的な無料枠)
+    
+    注意: 実際の制限はプロジェクトのティア（Free, Tier 1, Tier 2, Tier 3）によって異なります。
+    詳細は https://ai.google.dev/gemini-api/docs/rate-limits?hl=ja を参照してください。
+    """
     def __init__(self):
-        # 無料枠の制限
-        self.MAX_PER_MINUTE = 60
-        self.MAX_PER_DAY = 1500
+        # 無料枠の制限（保守的な値）
+        # 実際の制限はプロジェクトのティアによって異なるため、より厳しい値に設定
+        self.MAX_RPM = 15  # 1分あたりのリクエスト数（保守的な値）
+        self.MAX_TPM = 32000  # 1分あたりのトークン数（無料枠の最小値）
+        self.MAX_RPD = 1500  # 1日あたりのリクエスト数
         
-        self.minute_window: deque = deque()
-        self.day_window: deque = deque()
+        self.minute_window: deque = deque()  # RPM用
+        self.day_window: deque = deque()  # RPD用
+        self.token_window: deque = deque()  # TPM用（(timestamp, tokens)のタプル）
         self.last_minute_reset = datetime.now()
         self.last_day_reset = datetime.now()
     
-    def can_make_request(self) -> Dict[str, Any]:
-        """リクエストが可能かチェック"""
+    def can_make_request(self, estimated_tokens: int = 0) -> Dict[str, Any]:
+        """リクエストが可能かチェック
+        
+        Args:
+            estimated_tokens: 推定トークン数（TPM制限チェック用）
+        
+        Returns:
+            リクエストが可能かどうかと、不可能な場合の理由
+        """
         now = datetime.now()
         
-        # 1分のウィンドウをリセット
+        # 1分のウィンドウをリセット（RPM用）
         if (now - self.last_minute_reset).total_seconds() > 60:
-            # 1分以上経過したリクエストを削除
             cutoff = now - timedelta(seconds=60)
             while self.minute_window and self.minute_window[0] < cutoff:
                 self.minute_window.popleft()
+            # TPM用のウィンドウもリセット
+            while self.token_window and self.token_window[0][0] < cutoff:
+                self.token_window.popleft()
             self.last_minute_reset = now
         
-        # 1日のウィンドウをリセット
+        # 1日のウィンドウをリセット（RPD用）
         if (now - self.last_day_reset).total_seconds() > 86400:
             self.day_window.clear()
             self.last_day_reset = now
         
-        # 1分あたりの制限チェック
-        if len(self.minute_window) >= self.MAX_PER_MINUTE:
+        # RPM制限チェック（1分あたりのリクエスト数）
+        if len(self.minute_window) >= self.MAX_RPM:
             oldest_request = self.minute_window[0]
             wait_seconds = 60 - (now - oldest_request).total_seconds()
             return {
                 "allowed": False,
-                "reason": f"1分あたりのリクエスト制限に達しました（{self.MAX_PER_MINUTE}リクエスト/分）。{int(wait_seconds)}秒後に再試行してください。",
-                "wait_time": wait_seconds
+                "reason": f"1分あたりのリクエスト制限に達しました（{self.MAX_RPM}リクエスト/分）。{int(wait_seconds)}秒後に再試行してください。",
+                "wait_time": wait_seconds,
+                "limit_type": "RPM"
             }
         
-        # 1日あたりの制限チェック
-        if len(self.day_window) >= self.MAX_PER_DAY:
+        # TPM制限チェック（1分あたりのトークン数）
+        current_tpm = sum(tokens for _, tokens in self.token_window)
+        if current_tpm + estimated_tokens > self.MAX_TPM:
+            # 最も古いトークンエントリを削除して再チェック
+            while self.token_window and current_tpm + estimated_tokens > self.MAX_TPM:
+                if not self.token_window:
+                    break
+                removed_tokens = self.token_window[0][1]
+                self.token_window.popleft()
+                current_tpm -= removed_tokens
+            
+            if current_tpm + estimated_tokens > self.MAX_TPM:
+                return {
+                    "allowed": False,
+                    "reason": f"1分あたりのトークン制限に達しました（{self.MAX_TPM}トークン/分）。しばらく待ってから再試行してください。",
+                    "limit_type": "TPM"
+                }
+        
+        # RPD制限チェック（1日あたりのリクエスト数）
+        if len(self.day_window) >= self.MAX_RPD:
             return {
                 "allowed": False,
-                "reason": f"1日あたりのリクエスト制限に達しました（{self.MAX_PER_DAY}リクエスト/日）。24時間後に再試行してください。"
+                "reason": f"1日あたりのリクエスト制限に達しました（{self.MAX_RPD}リクエスト/日）。24時間後に再試行してください。",
+                "limit_type": "RPD"
             }
         
         return {"allowed": True}
     
-    def record_request(self):
-        """リクエストを記録"""
+    def record_request(self, tokens: int = 0):
+        """リクエストを記録
+        
+        Args:
+            tokens: 使用したトークン数（TPM制限管理用）
+        """
         now = datetime.now()
         self.minute_window.append(now)
         self.day_window.append(now)
+        if tokens > 0:
+            self.token_window.append((now, tokens))
     
     def get_stats(self) -> Dict[str, Any]:
         """統計情報を取得"""
+        current_tpm = sum(tokens for _, tokens in self.token_window)
         return {
             "requests_this_minute": len(self.minute_window),
             "requests_today": len(self.day_window),
-            "max_per_minute": self.MAX_PER_MINUTE,
-            "max_per_day": self.MAX_PER_DAY,
-            "remaining_today": self.MAX_PER_DAY - len(self.day_window)
+            "tokens_this_minute": current_tpm,
+            "max_rpm": self.MAX_RPM,
+            "max_tpm": self.MAX_TPM,
+            "max_rpd": self.MAX_RPD,
+            "remaining_today": self.MAX_RPD - len(self.day_window),
+            "remaining_tpm": max(0, self.MAX_TPM - current_tpm)
         }
 
 # グローバルレート制限管理
@@ -112,14 +170,18 @@ def analyze_video_with_gemini(
     if not api_key:
         raise ValueError("Gemini APIキーが設定されていません")
     
-    # レート制限チェック
-    can_request = rate_limiter.can_make_request()
+    # 文字起こしのトークン数を概算
+    estimated_tokens = sum(len(seg.get("text", "")) / 4 for seg in transcription)
+    
+    # レート制限チェック（TPMも考慮）
+    can_request = rate_limiter.can_make_request(int(estimated_tokens))
     if not can_request.get("allowed"):
         raise ValueError(can_request.get("reason", "レート制限に達しました"))
     
     try:
-        # 長い文字起こしの場合は分割
-        MAX_TOKENS_PER_REQUEST = 30000  # 概算
+        # 長い文字起こしの場合は分割（TPM制限を考慮）
+        # Gemini 2.5 Flashの無料枠TPM制限（32,000）を考慮して、余裕を持たせる
+        MAX_TOKENS_PER_REQUEST = 28000  # 安全マージンを考慮
         chunks = split_transcription_for_api(transcription, MAX_TOKENS_PER_REQUEST)
         
         if len(chunks) == 1:
@@ -196,8 +258,12 @@ def analyze_chunk(
             
             text = response.text
             
-            # リクエストを記録
-            rate_limiter.record_request()
+            # リクエストを記録（使用トークン数を概算）
+            # 入力トークン数 + 出力トークン数の概算
+            input_tokens = len(prompt) / 4
+            output_tokens = len(text) / 4
+            total_tokens = int(input_tokens + output_tokens)
+            rate_limiter.record_request(total_tokens)
             
             # JSONを抽出
             json_match = re.search(r'\{[\s\S]*\}', text)
@@ -242,8 +308,18 @@ def analyze_chunk(
     
     data = response.json()
     
-    # リクエストを記録
-    rate_limiter.record_request()
+    # リクエストを記録（使用トークン数を概算）
+    # レスポンスからトークン数を取得（可能な場合）
+    usage_metadata = data.get("usageMetadata", {})
+    total_tokens = usage_metadata.get("totalTokenCount", 0)
+    
+    # トークン数が取得できない場合は概算
+    if total_tokens == 0:
+        input_tokens = len(prompt) / 4
+        output_tokens = len(text) / 4 if text else 0
+        total_tokens = int(input_tokens + output_tokens)
+    
+    rate_limiter.record_request(total_tokens)
     
     # レスポンスからテキストを抽出
     text = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")

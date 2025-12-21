@@ -7,25 +7,44 @@ export default function RateLimitIndicator() {
   const [isExpanded, setIsExpanded] = useState(false);
 
   useEffect(() => {
+    let consecutiveErrors = 0;
+    const MAX_CONSECUTIVE_ERRORS = 3;
+
     const updateStats = async () => {
       try {
         const currentStats = await getGeminiRateLimitStats();
         setStats(currentStats);
+        consecutiveErrors = 0; // 成功したらエラーカウントをリセット
       } catch (error) {
-        logger.error('Failed to get rate limit stats:', error);
+        consecutiveErrors++;
+        // 連続エラーが3回未満の場合のみログに出力（ログのスパムを防ぐ）
+        if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS) {
+          logger.warn(`レート制限統計の取得に失敗しました (${consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS}):`, error);
+        }
+        // エラーが続く場合はデフォルト値を設定
+        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+          setStats({
+            requestsThisMinute: 0,
+            requestsToday: 0,
+            maxPerMinute: 60,
+            maxPerDay: 1500,
+            remainingToday: 1500
+          });
+        }
       }
     };
 
     updateStats();
-    const interval = setInterval(updateStats, 1000); // 1秒ごとに更新
+    const interval = setInterval(updateStats, 5000); // 5秒ごとに更新（1秒は短すぎる）
 
     return () => clearInterval(interval);
   }, []);
 
   if (!stats) return null;
 
-  const minutePercentage = (stats.requestsThisMinute / stats.maxPerMinute) * 100;
-  const dayPercentage = (stats.requestsToday / stats.maxPerDay) * 100;
+  const minutePercentage = (stats.requestsThisMinute / stats.maxRPM) * 100;
+  const dayPercentage = (stats.requestsToday / stats.maxRPD) * 100;
+  const tpmPercentage = (stats.tokensThisMinute / stats.maxTPM) * 100;
 
   const getStatusColor = (percentage: number) => {
     if (percentage >= 90) return '#ef4444'; // red
@@ -81,7 +100,7 @@ export default function RateLimitIndicator() {
             <div className="api-status-item-header">
               <span className="api-status-item-label">1分あたり</span>
               <span className="api-status-item-value">
-                {stats.requestsThisMinute} / {stats.maxPerMinute}
+                {stats.requestsThisMinute} / {stats.maxRPM}
               </span>
             </div>
             <div className="api-status-progress">
@@ -95,7 +114,7 @@ export default function RateLimitIndicator() {
             </div>
             <div className="api-status-item-footer">
               <span className="api-status-percentage">{Math.round(minutePercentage)}%</span>
-              <span className="api-status-remaining">残り: {stats.maxPerMinute - stats.requestsThisMinute}</span>
+              <span className="api-status-remaining">残り: {stats.maxRPM - stats.requestsThisMinute}</span>
             </div>
           </div>
 
@@ -103,7 +122,7 @@ export default function RateLimitIndicator() {
             <div className="api-status-item-header">
               <span className="api-status-item-label">今日</span>
               <span className="api-status-item-value">
-                {stats.requestsToday} / {stats.maxPerDay}
+                {stats.requestsToday} / {stats.maxRPD}
               </span>
             </div>
             <div className="api-status-progress">
@@ -118,6 +137,28 @@ export default function RateLimitIndicator() {
             <div className="api-status-item-footer">
               <span className="api-status-percentage">{Math.round(dayPercentage)}%</span>
               <span className="api-status-remaining">残り: {stats.remainingToday}</span>
+            </div>
+          </div>
+
+          <div className="api-status-item">
+            <div className="api-status-item-header">
+              <span className="api-status-item-label">1分あたりのトークン</span>
+              <span className="api-status-item-value">
+                {Math.round(stats.tokensThisMinute).toLocaleString()} / {stats.maxTPM.toLocaleString()}
+              </span>
+            </div>
+            <div className="api-status-progress">
+              <div 
+                className="api-status-progress-bar"
+                style={{
+                  width: `${Math.min(tpmPercentage, 100)}%`,
+                  backgroundColor: getStatusColor(tpmPercentage)
+                }}
+              />
+            </div>
+            <div className="api-status-item-footer">
+              <span className="api-status-percentage">{Math.round(tpmPercentage)}%</span>
+              <span className="api-status-remaining">残り: {Math.round(stats.remainingTPM).toLocaleString()}</span>
             </div>
           </div>
         </div>

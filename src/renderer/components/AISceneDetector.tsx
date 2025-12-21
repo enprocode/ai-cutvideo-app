@@ -20,11 +20,14 @@ export default function AISceneDetector({ transcription, onCutAdd }: AISceneDete
     try {
       // レート制限を事前チェック
       const stats = await getGeminiRateLimitStats();
-      if (stats.requestsThisMinute >= stats.maxPerMinute) {
+      if (stats.requestsThisMinute >= stats.maxRPM) {
         throw new Error('1分あたりのリクエスト制限に達しています。しばらく待ってから再試行してください。');
       }
-      if (stats.requestsToday >= stats.maxPerDay) {
+      if (stats.requestsToday >= stats.maxRPD) {
         throw new Error('1日あたりのリクエスト制限に達しています。24時間後に再試行してください。');
+      }
+      if (stats.tokensThisMinute >= stats.maxTPM) {
+        throw new Error('1分あたりのトークン制限に達しています。しばらく待ってから再試行してください。');
       }
 
       const result = await analyzeVideoWithGemini(transcription);

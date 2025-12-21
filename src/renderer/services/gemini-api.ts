@@ -64,9 +64,12 @@ export async function getGeminiRateLimitStats() {
     return {
       requestsThisMinute: stats.requests_this_minute || 0,
       requestsToday: stats.requests_today || 0,
-      maxPerMinute: stats.max_per_minute || 60,
-      maxPerDay: stats.max_per_day || 1500,
-      remainingToday: stats.remaining_today || 1500
+      tokensThisMinute: stats.tokens_this_minute || 0,
+      maxRPM: stats.max_rpm || 15,
+      maxTPM: stats.max_tpm || 32000,
+      maxRPD: stats.max_rpd || 1500,
+      remainingToday: stats.remaining_today || 1500,
+      remainingTPM: stats.remaining_tpm || 32000
     };
   } catch (error: any) {
     logger.warn('レート制限統計の取得に失敗しました:', error);
@@ -74,9 +77,12 @@ export async function getGeminiRateLimitStats() {
     return {
       requestsThisMinute: 0,
       requestsToday: 0,
-      maxPerMinute: 60,
-      maxPerDay: 1500,
-      remainingToday: 1500
+      tokensThisMinute: 0,
+      maxRPM: 15,
+      maxTPM: 32000,
+      maxRPD: 1500,
+      remainingToday: 1500,
+      remainingTPM: 32000
     };
   }
 }

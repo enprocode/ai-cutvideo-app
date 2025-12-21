@@ -328,22 +328,45 @@ ipcMain.handle('analyze-with-gemini', async (_, transcription: any[], apiKey: st
   }
 });
 
+// エラーログの頻度制限（同じエラーを繰り返しログに出力しない）
+let lastRateLimitErrorTime = 0;
+const RATE_LIMIT_ERROR_LOG_INTERVAL = 10000; // 10秒ごとに1回だけログに出力
+
 ipcMain.handle('get-gemini-rate-limit-stats', async () => {
   try {
     if (!isServerReady()) {
-      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+      // サーバーが起動していない場合はデフォルト値を返す（エラーログは出さない）
+      return {
+        requests_this_minute: 0,
+        requests_today: 0,
+        tokens_this_minute: 0,
+        max_rpm: 15,
+        max_tpm: 32000,
+        max_rpd: 1500,
+        remaining_today: 1500,
+        remaining_tpm: 32000
+      };
     }
     const result = await callPythonAPI('/api/gemini/rate-limit-stats', 'GET');
+    lastRateLimitErrorTime = 0; // 成功したらエラー時間をリセット
     return result.stats;
   } catch (error: any) {
-    log.error('Geminiレート制限統計取得エラー:', error);
+    // エラーログの頻度を制限（10秒に1回だけ）
+    const now = Date.now();
+    if (now - lastRateLimitErrorTime > RATE_LIMIT_ERROR_LOG_INTERVAL) {
+      log.warn('Geminiレート制限統計取得エラー（Pythonサーバーが起動していない可能性があります）:', error.message);
+      lastRateLimitErrorTime = now;
+    }
     // エラーが発生した場合はデフォルト値を返す
     return {
       requests_this_minute: 0,
       requests_today: 0,
-      max_per_minute: 60,
-      max_per_day: 1500,
-      remaining_today: 1500
+      tokens_this_minute: 0,
+      max_rpm: 15,
+      max_tpm: 32000,
+      max_rpd: 1500,
+      remaining_today: 1500,
+      remaining_tpm: 32000
     };
   }
 });
