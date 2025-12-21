@@ -588,6 +588,27 @@ async def split_subtitle(request: dict):
         raise HTTPException(status_code=500, detail=str(e))
 
 # Clips AI API
+@app.get("/api/clipsai/check-dependencies")
+async def check_clipsai_dependencies():
+    """Clips AIの依存関係をチェック"""
+    try:
+        from clipsai_service import check_clipsai_dependencies
+        deps = check_clipsai_dependencies()
+        return {
+            "status": "success",
+            "dependencies": deps,
+            "available": deps.get("clipsai_available", False) and 
+                        deps.get("libmagic_available", False) and 
+                        deps.get("whisperx_available", False)
+        }
+    except Exception as e:
+        logger.error(f"依存関係チェックエラー: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+            "available": False
+        }
+
 @app.post("/api/clipsai/find-clips")
 async def find_clips(request: FindClipsRequest):
     """Clips AIで自動的にクリップを検出"""

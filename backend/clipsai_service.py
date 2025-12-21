@@ -6,17 +6,93 @@ import logging
 from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
 import asyncio
-from moviepy.editor import VideoFileClip  # type: ignore
-from clipsai import ClipFinder, Transcriber  # type: ignore
+try:
+    from moviepy import VideoFileClip  # type: ignore (moviepy 2.x)
+except ImportError:
+    from moviepy.editor import VideoFileClip  # type: ignore (moviepy 1.x fallback)
 
 logger = logging.getLogger(__name__)
+
+# Clips AIのインポート（エラーハンドリング付き）
+_clipsai_available = False
+_clipsai_error = None
+ClipFinder = None
+Transcriber = None
+
+try:
+    from clipsai import ClipFinder, Transcriber  # type: ignore
+    _clipsai_available = True
+except ImportError as e:
+    _clipsai_error = str(e)
+    logger.warning(f"Clips AIのインポートに失敗しました: {e}")
+    logger.warning("Clips AI機能を使用するには、以下をインストールしてください:")
+    logger.warning("  1. libmagic: brew install libmagic (macOS) または apt-get install libmagic1 (Linux)")
+    logger.warning("  2. whisperx: pip install git+https://github.com/m-bain/whisperx.git")
+except Exception as e:
+    _clipsai_error = str(e)
+    logger.error(f"Clips AIの初期化エラー: {e}", exc_info=True)
+
+def check_clipsai_dependencies() -> Dict[str, Any]:
+    """
+    Clips AIの依存関係をチェック
+    
+    Returns:
+        依存関係の状態を表す辞書
+    """
+    result = {
+        "clipsai_available": _clipsai_available,
+        "clipsai_error": _clipsai_error,
+        "libmagic_available": False,
+        "whisperx_available": False,
+        "errors": []
+    }
+    
+    if not _clipsai_available:
+        result["errors"].append(f"Clips AIがインポートできません: {_clipsai_error}")
+        return result
+    
+    # libmagicのチェック
+    try:
+        import magic
+        result["libmagic_available"] = True
+    except ImportError as e:
+        result["errors"].append(f"libmagicがインストールされていません: {e}")
+        result["errors"].append("インストール方法: brew install libmagic (macOS) または apt-get install libmagic1 (Linux)")
+    except Exception as e:
+        if "libmagic" in str(e).lower():
+            result["errors"].append(f"libmagicの読み込みエラー: {e}")
+        else:
+            result["libmagic_available"] = True
+    
+    # whisperxのチェック
+    try:
+        import whisperx
+        result["whisperx_available"] = True
+    except ImportError:
+        result["errors"].append("whisperxがインストールされていません")
+        result["errors"].append("インストール方法: pip install git+https://github.com/m-bain/whisperx.git")
+    except Exception as e:
+        result["errors"].append(f"whisperxの読み込みエラー: {e}")
+    
+    return result
 
 class ClipsAIService:
     """Clips AIを使用した自動クリップ検出と動画切り抜きサービス"""
     
     def __init__(self):
-        self.transcriber = Transcriber()
-        self.clipfinder = ClipFinder()
+        if not _clipsai_available:
+            deps = check_clipsai_dependencies()
+            error_msg = "Clips AIが使用できません。"
+            if deps["errors"]:
+                error_msg += "\n" + "\n".join(deps["errors"])
+            raise ImportError(error_msg)
+        
+        try:
+            self.transcriber = Transcriber()
+            # ClipFinderはfind_clipsメソッド内でmin/max_durationを指定して初期化する
+        except Exception as e:
+            logger.error(f"ClipsAIServiceの初期化エラー: {e}", exc_info=True)
+            raise RuntimeError(f"Clips AIの初期化に失敗しました: {e}")
     
     async def find_clips(
         self,
@@ -49,13 +125,20 @@ class ClipsAIService:
             None,
             lambda: self.transcriber.transcribe(audio_file_path=video_path)
         )
-        logger.info(f"文字起こし完了: {len(transcription.get('segments', []))}セグメント")
+        # Transcriptionオブジェクトからセンテンス情報を取得
+        sentence_count = len(transcription.get_sentence_info()) if hasattr(transcription, 'get_sentence_info') else 0
+        logger.info(f"文字起こし完了: {sentence_count}センテンス")
         
-        # 2. クリップ検出
+        # 2. クリップ検出（ClipFinderの初期化時にmin/max_durationを設定）
         logger.info("クリップを検出中...")
+        # ClipFinderを初期化時にmin/max_durationを設定
+        clipfinder = ClipFinder(
+            min_clip_duration=int(min_clip_duration),
+            max_clip_duration=int(max_clip_duration)
+        )
         clips = await loop.run_in_executor(
             None,
-            lambda: self.clipfinder.find_clips(transcription=transcription)
+            lambda: clipfinder.find_clips(transcription=transcription)
         )
         logger.info(f"クリップ検出完了: {len(clips)}クリップ")
         
@@ -66,21 +149,23 @@ class ClipsAIService:
             end_time = clip.end_time
             duration = end_time - start_time
             
-            # 長さフィルタリング
-            if duration < min_clip_duration or duration > max_clip_duration:
-                logger.debug(f"クリップ{i+1}をスキップ（長さ: {duration:.1f}秒）")
-                continue
-            
-            # クリップ内のテキストを取得
+            # クリップ内のテキストを取得（Transcriptionオブジェクトから）
             clip_text = ""
-            segments = transcription.get('segments', [])
-            if isinstance(segments, list):
-                for segment in segments:
-                    # Clips AIのtranscription形式に合わせる
-                    seg_start = segment.get('start', segment.get('start_time', 0))
-                    seg_end = segment.get('end', segment.get('end_time', 0))
-                    if seg_start >= start_time and seg_end <= end_time:
-                        clip_text += segment.get('text', '') + " "
+            try:
+                # get_sentence_infoメソッドを使用してクリップ範囲のセンテンスを取得
+                sentence_info = transcription.get_sentence_info(
+                    start_time=start_time,
+                    end_time=end_time
+                )
+                # センテンス情報からテキストを結合
+                clip_text = " ".join([s.get("sentence", "") for s in sentence_info])
+            except Exception as e:
+                logger.warning(f"クリップ{i+1}のテキスト取得エラー: {e}")
+                # フォールバック: 全文から範囲を抽出
+                try:
+                    clip_text = transcription.text
+                except:
+                    clip_text = ""
             
             clip_list.append({
                 "id": i + 1,
@@ -249,6 +334,10 @@ def get_clipsai_service() -> ClipsAIService:
     """ClipsAIServiceのシングルトンインスタンスを取得"""
     global _clipsai_service
     if _clipsai_service is None:
-        _clipsai_service = ClipsAIService()
+        try:
+            _clipsai_service = ClipsAIService()
+        except (ImportError, RuntimeError) as e:
+            logger.error(f"ClipsAIServiceの作成に失敗: {e}")
+            raise
     return _clipsai_service
 
