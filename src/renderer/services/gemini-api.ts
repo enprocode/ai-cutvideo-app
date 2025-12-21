@@ -56,6 +56,30 @@ export async function analyzeVideoWithGemini(
   }
 }
 
+export async function splitSubtitleText(
+  text: string,
+  maxLength: number = 50
+): Promise<string[]> {
+  const API_KEY = getApiKey();
+  if (!API_KEY) {
+    throw new Error('Gemini APIキーが設定されていません。設定画面からAPIキーを登録してください。');
+  }
+
+  try {
+    // Pythonバックエンド経由でGemini APIを呼び出す
+    const result = await (window as any).electronAPI.splitSubtitle(
+      text,
+      API_KEY,
+      maxLength
+    );
+    
+    return result;
+  } catch (error: any) {
+    logger.error('字幕分割エラー:', error);
+    throw error;
+  }
+}
+
 export async function getGeminiRateLimitStats() {
   try {
     // Pythonバックエンドから統計を取得

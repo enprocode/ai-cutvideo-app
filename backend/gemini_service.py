@@ -375,6 +375,313 @@ def merge_analysis_results(
         "summary": " ".join(summaries)[:200]  # 要約を200文字に制限
     }
 
+def summarize_subtitle(
+    text: str,
+    api_key: str,
+    max_length: int = 50
+) -> str:
+    """
+    字幕テキストをAIで要約・短縮
+    
+    Args:
+        text: 元の字幕テキスト
+        api_key: Gemini APIキー
+        max_length: 最大文字数（日本語の場合）
+    
+    Returns:
+        要約された字幕テキスト
+    """
+    if not api_key:
+        raise ValueError("Gemini APIキーが設定されていません")
+    
+    # 既に短い場合はそのまま返す
+    if len(text) <= max_length:
+        return text
+    
+    # レート制限チェック
+    estimated_tokens = len(text) / 4 + 100  # プロンプト分も考慮
+    can_request = rate_limiter.can_make_request(int(estimated_tokens))
+    if not can_request.get("allowed"):
+        raise ValueError(can_request.get("reason", "レート制限に達しました"))
+    
+    prompt = f"""
+以下の字幕テキストを、動画の字幕として表示するために要約してください。
+
+元のテキスト:
+{text}
+
+要件:
+- 最大{max_length}文字以内に収めてください（日本語の場合）
+- 元の意味を保持してください
+- 自然な日本語で要約してください
+- 不要な修飾語や冗長な表現を削除してください
+- 重要な情報は残してください
+
+要約されたテキストのみを返してください（説明や補足は不要です）。
+"""
+    
+    try:
+        # google-generativeaiパッケージが利用可能な場合
+        if genai is not None:
+            try:
+                genai.configure(api_key=api_key)
+                model = genai.GenerativeModel('gemini-2.5-flash')
+                
+                response = model.generate_content(
+                    prompt,
+                    generation_config={
+                        "temperature": 0.3,  # 要約なので低めの温度
+                        "top_k": 40,
+                        "top_p": 0.95,
+                        "max_output_tokens": 256,
+                    }
+                )
+                
+                summarized_text = response.text.strip()
+                
+                # リクエストを記録
+                input_tokens = len(prompt) / 4
+                output_tokens = len(summarized_text) / 4
+                total_tokens = int(input_tokens + output_tokens)
+                rate_limiter.record_request(total_tokens)
+                
+                # 最大文字数を超えている場合は切り詰め
+                if len(summarized_text) > max_length:
+                    summarized_text = summarized_text[:max_length - 3] + "..."
+                
+                return summarized_text
+            
+            except Exception as e:
+                logger.error(f"Gemini API (SDK) error: {e}")
+                # SDKでエラーが発生した場合、REST APIにフォールバック
+                pass
+        
+        # REST APIを使用（フォールバックまたはSDKが利用できない場合）
+        import requests
+        
+        api_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        
+        response = requests.post(
+            api_url,
+            json={
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": prompt}
+                        ]
+                    }
+                ],
+                "generationConfig": {
+                    "temperature": 0.3,
+                    "topK": 40,
+                    "topP": 0.95,
+                    "maxOutputTokens": 256,
+                }
+            },
+            timeout=60  # 1分のタイムアウト
+        )
+        
+        if response.status_code != 200:
+            error_data = response.json() if response.text else {}
+            raise ValueError(f"Gemini API error: {response.status_code} {response.text}. {error_data}")
+        
+        data = response.json()
+        
+        # リクエストを記録
+        usage_metadata = data.get("usageMetadata", {})
+        total_tokens = usage_metadata.get("totalTokenCount", 0)
+        
+        if total_tokens == 0:
+            input_tokens = len(prompt) / 4
+            output_tokens = 100  # 概算
+            total_tokens = int(input_tokens + output_tokens)
+        
+        rate_limiter.record_request(total_tokens)
+        
+        # レスポンスからテキストを抽出
+        summarized_text = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+        if not summarized_text:
+            raise ValueError("Gemini API response does not contain text")
+        
+        # 最大文字数を超えている場合は切り詰め
+        if len(summarized_text) > max_length:
+            summarized_text = summarized_text[:max_length - 3] + "..."
+        
+        return summarized_text
+    
+    except Exception as e:
+        # APIエラーの場合、レート制限エラーかチェック
+        error_str = str(e)
+        if "429" in error_str or "quota" in error_str.lower():
+            rate_limiter.record_request()  # エラーでもカウント
+            raise ValueError("APIのレート制限に達しました。しばらく待ってから再試行してください。")
+        logger.error(f"Gemini API error: {e}", exc_info=True)
+        raise
+
+def split_subtitle_text(
+    text: str,
+    api_key: str,
+    max_length: int = 50
+) -> List[str]:
+    """
+    字幕テキストを適切な長さに分割（元のテキストは保持）
+    
+    Args:
+        text: 元の字幕テキスト
+        api_key: Gemini APIキー
+        max_length: 各字幕の最大文字数（日本語の場合）
+    
+    Returns:
+        分割された字幕テキストのリスト
+    """
+    if not api_key:
+        raise ValueError("Gemini APIキーが設定されていません")
+    
+    # 既に短い場合はそのまま返す
+    if len(text) <= max_length:
+        return [text]
+    
+    # レート制限チェック
+    estimated_tokens = len(text) / 4 + 200  # プロンプト分も考慮
+    can_request = rate_limiter.can_make_request(int(estimated_tokens))
+    if not can_request.get("allowed"):
+        raise ValueError(can_request.get("reason", "レート制限に達しました"))
+    
+    prompt = f"""
+以下の字幕テキストを、動画の字幕として表示しやすいように適切な長さに分割してください。
+
+元のテキスト:
+{text}
+
+要件:
+- 各字幕は最大{max_length}文字以内にしてください（日本語の場合）
+- 元のテキストの内容を一切変更・要約・省略しないでください
+- 文の途中で切れないように、自然な区切り位置（句点、読点、接続詞の前後など）で分割してください
+- 意味のまとまりを保持してください
+- 分割された各字幕は、元のテキストの順序を保持してください
+
+以下のJSON形式で返してください:
+{{
+  "segments": [
+    "最初の字幕テキスト",
+    "2番目の字幕テキスト",
+    "3番目の字幕テキスト"
+  ]
+}}
+
+説明や補足は不要です。JSONのみを返してください。
+"""
+    
+    try:
+        # google-generativeaiパッケージが利用可能な場合
+        if genai is not None:
+            try:
+                genai.configure(api_key=api_key)
+                model = genai.GenerativeModel('gemini-2.5-flash')
+                
+                response = model.generate_content(
+                    prompt,
+                    generation_config={
+                        "temperature": 0.3,  # 一貫性を保つため低めの温度
+                        "top_k": 40,
+                        "top_p": 0.95,
+                        "max_output_tokens": 1024,
+                    }
+                )
+                
+                result_text = response.text.strip()
+                
+                # リクエストを記録
+                input_tokens = len(prompt) / 4
+                output_tokens = len(result_text) / 4
+                total_tokens = int(input_tokens + output_tokens)
+                rate_limiter.record_request(total_tokens)
+                
+                # JSONを抽出
+                json_match = re.search(r'\{[\s\S]*\}', result_text)
+                if json_match:
+                    result_json = json.loads(json_match.group(0))
+                    segments = result_json.get("segments", [])
+                    if segments:
+                        return segments
+                
+                # JSONが取得できない場合は、元のテキストをそのまま返す
+                logger.warning("字幕分割の結果が取得できませんでした。元のテキストをそのまま返します。")
+                return [text]
+            
+            except Exception as e:
+                logger.error(f"Gemini API (SDK) error: {e}")
+                # SDKでエラーが発生した場合、REST APIにフォールバック
+                pass
+        
+        # REST APIを使用（フォールバックまたはSDKが利用できない場合）
+        import requests
+        
+        api_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+        
+        response = requests.post(
+            api_url,
+            json={
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": prompt}
+                        ]
+                    }
+                ],
+                "generationConfig": {
+                    "temperature": 0.3,
+                    "topK": 40,
+                    "topP": 0.95,
+                    "maxOutputTokens": 1024,
+                }
+            },
+            timeout=60  # 1分のタイムアウト
+        )
+        
+        if response.status_code != 200:
+            error_data = response.json() if response.text else {}
+            raise ValueError(f"Gemini API error: {response.status_code} {response.text}. {error_data}")
+        
+        data = response.json()
+        
+        # リクエストを記録
+        usage_metadata = data.get("usageMetadata", {})
+        total_tokens = usage_metadata.get("totalTokenCount", 0)
+        
+        if total_tokens == 0:
+            input_tokens = len(prompt) / 4
+            output_tokens = 200  # 概算
+            total_tokens = int(input_tokens + output_tokens)
+        
+        rate_limiter.record_request(total_tokens)
+        
+        # レスポンスからテキストを抽出
+        result_text = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "").strip()
+        if not result_text:
+            raise ValueError("Gemini API response does not contain text")
+        
+        # JSONを抽出
+        json_match = re.search(r'\{[\s\S]*\}', result_text)
+        if json_match:
+            result_json = json.loads(json_match.group(0))
+            segments = result_json.get("segments", [])
+            if segments:
+                return segments
+        
+        # JSONが取得できない場合は、元のテキストをそのまま返す
+        logger.warning("字幕分割の結果が取得できませんでした。元のテキストをそのまま返します。")
+        return [text]
+    
+    except Exception as e:
+        # APIエラーの場合、レート制限エラーかチェック
+        error_str = str(e)
+        if "429" in error_str or "quota" in error_str.lower():
+            rate_limiter.record_request()  # エラーでもカウント
+            raise ValueError("APIのレート制限に達しました。しばらく待ってから再試行してください。")
+        logger.error(f"Gemini API error: {e}", exc_info=True)
+        raise
+
 def get_rate_limit_stats() -> Dict[str, Any]:
     """レート制限の統計情報を取得"""
     return rate_limiter.get_stats()

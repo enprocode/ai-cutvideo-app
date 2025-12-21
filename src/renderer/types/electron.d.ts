@@ -20,12 +20,16 @@ export interface ElectronAPI {
   openLogFile: () => Promise<void>;
   onLog: (callback: (logEntry: any) => void) => void;
   getTempPath: (filename: string) => Promise<string>;
+  analyzeWithGemini: (transcription: any[], apiKey: string, videoDescription?: string) => Promise<any>;
+  getGeminiRateLimitStats: () => Promise<any>;
+  splitSubtitle: (text: string, apiKey: string, maxLength?: number) => Promise<string[]>;
   saveTranscription: (transcription: any[], videoPath: string) => Promise<{ success: boolean; filePath?: string; message?: string }>;
   loadTranscription: () => Promise<{ success: boolean; videoPath?: string; transcription?: any[]; filePath?: string; message?: string }>;
   createProject: (projectName: string) => Promise<{ success: boolean; projectPath?: string; projectInfo?: any; message?: string }>;
   selectProject: () => Promise<{ success: boolean; projectPath?: string; projectInfo?: any; message?: string }>;
   getProjectFolders: (projectPath: string) => Promise<{ success: boolean; folders?: { videos: string; transcriptions: string; analysis: string; exports: string }; message?: string }>;
   onTranscriptionProgress: (callback: (progress: any) => void) => void;
+  getSystemFonts: () => Promise<{ success: boolean; fonts: string[]; error?: string }>;
 }
 
 declare global {

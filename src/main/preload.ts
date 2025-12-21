@@ -54,8 +54,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('get-temp-path', filename),
   analyzeWithGemini: (transcription: any[], apiKey: string, videoDescription?: string) =>
     ipcRenderer.invoke('analyze-with-gemini', transcription, apiKey, videoDescription),
-  getGeminiRateLimitStats: () =>
-    ipcRenderer.invoke('get-gemini-rate-limit-stats'),
+        getGeminiRateLimitStats: () =>
+          ipcRenderer.invoke('get-gemini-rate-limit-stats'),
+        splitSubtitle: (text: string, apiKey: string, maxLength?: number) =>
+          ipcRenderer.invoke('split-subtitle', text, apiKey, maxLength),
   saveTranscription: (transcription: any[], videoPath: string) =>
     ipcRenderer.invoke('save-transcription', transcription, videoPath),
   loadTranscription: () =>
@@ -69,5 +71,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onTranscriptionProgress: (callback: (progress: any) => void) => {
     ipcRenderer.on('transcription-progress', (_, progress) => callback(progress));
   },
+  getSystemFonts: () => ipcRenderer.invoke('get-system-fonts'),
 });
 

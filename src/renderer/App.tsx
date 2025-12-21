@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import VideoPlayer from '@/renderer/components/VideoPlayer';
 import Timeline from '@/renderer/components/Timeline';
 import TranscriptionView from '@/renderer/components/TranscriptionView';
@@ -15,6 +15,7 @@ import TemplateManager from '@/renderer/components/TemplateManager';
 import Settings from '@/renderer/components/Settings';
 import LogViewer from '@/renderer/components/LogViewer';
 import ProjectManager from '@/renderer/components/ProjectManager';
+import Tabs from '@/renderer/components/Tabs';
 import { TranscriptionSegment, VideoCut, TextStyle, TextOverlayItem, ExportSettings as ExportSettingsType } from '@/shared/types';
 import { logger } from '@/renderer/utils/logger';
 
@@ -27,6 +28,7 @@ function App() {
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
   const [transcriptionStatus, setTranscriptionStatus] = useState<string>('文字起こし中...');
   const [isLoading, setIsLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>('media');
 
   // 初回起動時のログ
   React.useEffect(() => {
@@ -218,98 +220,178 @@ function App() {
           projectFolders={projectFolders}
         />
       ) : (
-        <div className="main-content">
-          <VideoPlayer 
-            videoRef={videoRef} 
-            src={videoUrl}
-            textOverlayItems={textOverlayItems}
-            textStyle={textStyle}
+        <div className="main-content-with-tabs">
+          <Tabs
+            tabs={[
+              { id: 'media', label: 'メディア', icon: '📁' },
+              { id: 'analysis', label: '分析', icon: '🔍' },
+              { id: 'edit', label: '編集', icon: '✂️' },
+              { id: 'export', label: 'エクスポート', icon: '💾' }
+            ]}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
           />
           
-          <div className="controls">
-            <button onClick={handleTranscribe} disabled={isTranscribing}>
-              {isTranscribing ? '文字起こし中...' : '文字起こし開始'}
-            </button>
-            <button onClick={() => {
-              setVideoPath('');
-              setVideoUrl('');
-              setTranscription([]);
-              setCuts([]);
-            }}>
-              別の動画を読み込む
-            </button>
-          </div>
+          {activeTab === 'media' && (
+            <div className="tab-content">
+              <div className="media-tab">
+                <div className="media-section">
+                  <VideoPlayer 
+                    videoRef={videoRef} 
+                    src={videoUrl}
+                    textOverlayItems={textOverlayItems}
+                    textStyle={textStyle}
+                  />
+                  
+                  <div className="controls">
+                    <button onClick={handleTranscribe} disabled={isTranscribing} className="btn-primary">
+                      {isTranscribing ? '文字起こし中...' : '文字起こし開始'}
+                    </button>
+                    <button onClick={() => {
+                      setVideoPath('');
+                      setVideoUrl('');
+                      setTranscription([]);
+                      setCuts([]);
+                    }} className="btn-secondary">
+                      別の動画を読み込む
+                    </button>
+                  </div>
 
-          {isTranscribing && (
-            <ProgressIndicator progress={transcriptionProgress} message={transcriptionStatus} />
-          )}
+                  {isTranscribing && (
+                    <ProgressIndicator progress={transcriptionProgress} message={transcriptionStatus} />
+                  )}
+                </div>
 
-          {transcription.length > 0 && (
-            <>
-              <TranscriptionView
-                segments={transcription}
-                videoPath={videoPath}
-                onSegmentClick={(start) => {
-                  videoRef.current!.currentTime = start;
-                }}
-                onTranscriptionLoad={(loadedTranscription, loadedVideoPath) => {
-                  setTranscription(loadedTranscription);
-                  // 動画パスが異なる場合は動画も読み込む
-                  if (loadedVideoPath !== videoPath) {
-                    handleVideoLoad(loadedVideoPath, false);
-                  }
-                }}
-              />
-              <AISceneDetector 
-                transcription={transcription} 
-                videoPath={videoPath}
-                onCutAdd={setCuts}
-                onHighlightsLoad={(highlights) => {
-                  // 必要に応じて処理
-                }}
-              />
-            </>
-          )}
-
-          <Timeline
-            videoRef={videoRef}
-            cuts={cuts}
-            onCutAdd={setCuts}
-            onCutExport={handleExport}
-            duration={videoRef.current?.duration}
-          />
-
-          {transcription.length > 0 && (
-            <div className="editing-panel">
-              <TextOverlayEditor
-                transcription={transcription}
-                onConfigChange={handleTextOverlayConfigChange}
-              />
-              <TextStylePanel
-                style={textStyle}
-                onStyleChange={setTextStyle}
-              />
+              </div>
             </div>
           )}
 
-          {cuts.length > 0 && (
-            <div className="export-panel">
-              <BatchExportPanel
-                cuts={cuts}
-                inputPath={videoPath}
-              />
-              <ExportSettings
-                settings={exportSettings}
-                onSettingsChange={setExportSettings}
-              />
-              <TemplateManager onTemplateLoad={handleTemplateLoad} />
+          {activeTab === 'analysis' && (
+            <div className="tab-content">
+              <div className="analysis-tab">
+                {transcription.length > 0 ? (
+                  <div className="analysis-panels">
+                    <div className="panel-section">
+                      <TranscriptionView
+                        segments={transcription}
+                        videoPath={videoPath}
+                        onSegmentClick={(start) => {
+                          videoRef.current!.currentTime = start;
+                        }}
+                        onTranscriptionLoad={(loadedTranscription, loadedVideoPath) => {
+                          setTranscription(loadedTranscription);
+                          if (loadedVideoPath !== videoPath) {
+                            handleVideoLoad(loadedVideoPath, false);
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="panel-section">
+                      <AISceneDetector 
+                        transcription={transcription} 
+                        videoPath={videoPath}
+                        onCutAdd={setCuts}
+                        onHighlightsLoad={(highlights) => {
+                          // 必要に応じて処理
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="empty-state">
+                    <p>文字起こしデータがありません。</p>
+                    <p>「メディア」タブで動画を読み込み、文字起こしを実行してください。</p>
+                  </div>
+                )}
+                
+                {/* Gemini API使用状況を分析タブ内に表示 */}
+                <RateLimitIndicator />
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'edit' && (
+            <div className="tab-content">
+              <div className="editor-layout">
+                {/* 中央エリア - プレビュー + タイムライン */}
+                <div className="center-area">
+                  {/* プレビュー画面 */}
+                  <div className="preview-section">
+                    <VideoPlayer 
+                      videoRef={videoRef} 
+                      src={videoUrl}
+                      textOverlayItems={textOverlayItems}
+                      textStyle={textStyle}
+                    />
+                  </div>
+
+                  {/* タイムライン */}
+                  <div className="timeline-section">
+                    <Timeline
+                      videoRef={videoRef}
+                      cuts={cuts}
+                      onCutAdd={setCuts}
+                      onCutExport={handleExport}
+                      duration={videoRef.current?.duration}
+                    />
+                  </div>
+                </div>
+
+                {/* 右側パネル - フォント調整設定 */}
+                <div className="right-panel">
+                  {transcription.length > 0 && (
+                    <>
+                      <div className="panel-section">
+                        <TextOverlayEditor
+                          transcription={transcription}
+                          onConfigChange={handleTextOverlayConfigChange}
+                        />
+                      </div>
+                      <div className="panel-section">
+                        <TextStylePanel
+                          style={textStyle}
+                          onStyleChange={setTextStyle}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'export' && (
+            <div className="tab-content">
+              <div className="export-tab">
+                {cuts.length > 0 ? (
+                  <>
+                    <div className="panel-section">
+                      <BatchExportPanel
+                        cuts={cuts}
+                        inputPath={videoPath}
+                      />
+                    </div>
+                    <div className="panel-section">
+                      <ExportSettings
+                        settings={exportSettings}
+                        onSettingsChange={setExportSettings}
+                      />
+                    </div>
+                    <div className="panel-section">
+                      <TemplateManager onTemplateLoad={handleTemplateLoad} />
+                    </div>
+                  </>
+                ) : (
+                  <div className="empty-state">
+                    <p>切り抜きを追加すると、エクスポート設定が表示されます。</p>
+                    <p>「編集」タブで切り抜きを作成してください。</p>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
       )}
-
-      {/* Gemini API使用状況をフローティングパネルとして表示 */}
-      <RateLimitIndicator />
     </div>
   );
 }

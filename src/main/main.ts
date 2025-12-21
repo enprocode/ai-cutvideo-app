@@ -332,7 +332,27 @@ ipcMain.handle('analyze-with-gemini', async (_, transcription: any[], apiKey: st
 let lastRateLimitErrorTime = 0;
 const RATE_LIMIT_ERROR_LOG_INTERVAL = 10000; // 10秒ごとに1回だけログに出力
 
-ipcMain.handle('get-gemini-rate-limit-stats', async () => {
+  ipcMain.handle('split-subtitle', async (_, text: string, apiKey: string, maxLength?: number) => {
+    log.info('字幕分割リクエスト:', { textLength: text.length, maxLength });
+    try {
+      if (!isServerReady()) {
+        throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+      }
+      
+      const result = await callPythonAPI('/api/gemini/split-subtitle', 'POST', {
+        text,
+        api_key: apiKey,
+        max_length: maxLength || 50
+      });
+      
+      return result.segments;
+    } catch (error: any) {
+      log.error('字幕分割エラー:', error.message);
+      throw error;
+    }
+  });
+
+  ipcMain.handle('get-gemini-rate-limit-stats', async () => {
   try {
     if (!isServerReady()) {
       // サーバーが起動していない場合はデフォルト値を返す（エラーログは出さない）
@@ -911,6 +931,69 @@ ipcMain.handle('get-project-folders', async (_, projectPath: string) => {
 });
 
 // レンダラープロセスからのログをメインプロセスで処理
+// システムフォントを取得
+ipcMain.handle('get-system-fonts', async () => {
+  try {
+    const fonts: string[] = [];
+    const platform = process.platform;
+    
+    if (platform === 'darwin') {
+      // macOS: システムフォントディレクトリをスキャン
+      const fontDirs = [
+        '/System/Library/Fonts',
+        '/Library/Fonts',
+        path.join(os.homedir(), 'Library/Fonts')
+      ];
+      
+      for (const fontDir of fontDirs) {
+        try {
+          if (fsSync.existsSync(fontDir)) {
+            const files = fsSync.readdirSync(fontDir);
+            for (const file of files) {
+              // .ttf, .ttc, .otf ファイルからフォント名を抽出
+              if (file.match(/\.(ttf|ttc|otf)$/i)) {
+                // ファイル名から拡張子を除いた部分をフォント名として使用
+                const fontName = file.replace(/\.(ttf|ttc|otf)$/i, '');
+                if (fontName && !fonts.includes(fontName)) {
+                  fonts.push(fontName);
+                }
+              }
+            }
+          }
+        } catch (error) {
+          log.warn(`フォントディレクトリの読み込みエラー: ${fontDir}`, error);
+        }
+      }
+    } else if (platform === 'win32') {
+      // Windows: C:/Windows/Fonts をスキャン
+      const fontDir = 'C:/Windows/Fonts';
+      try {
+        if (fsSync.existsSync(fontDir)) {
+          const files = fsSync.readdirSync(fontDir);
+          for (const file of files) {
+            if (file.match(/\.(ttf|ttc|otf)$/i)) {
+              const fontName = file.replace(/\.(ttf|ttc|otf)$/i, '');
+              if (fontName && !fonts.includes(fontName)) {
+                fonts.push(fontName);
+              }
+            }
+          }
+        }
+      } catch (error) {
+        log.warn('Windowsフォントディレクトリの読み込みエラー:', error);
+      }
+    }
+    
+    // ソートして返す
+    fonts.sort();
+    log.info(`システムフォントを取得しました: ${fonts.length}個`);
+    return { success: true, fonts };
+  } catch (error: any) {
+    log.error('システムフォント取得エラー:', error);
+    return { success: false, fonts: [], error: error.message };
+  }
+});
+
 ipcMain.handle('log', (_, level: string, message: string, args: any[]) => {
   switch (level) {
     case 'info':

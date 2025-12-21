@@ -419,6 +419,31 @@ async def get_gemini_rate_limit_stats():
         logger.error(f"レート制限統計取得エラー: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/gemini/split-subtitle")
+async def split_subtitle(request: dict):
+    """字幕テキストをAIで適切な長さに分割（元のテキストは保持）"""
+    try:
+        text = request.get('text')
+        api_key = request.get('api_key')
+        max_length = request.get('max_length', 50)
+        
+        if not text:
+            raise HTTPException(status_code=400, detail="テキストが必要です")
+        if not api_key:
+            raise HTTPException(status_code=400, detail="APIキーが必要です")
+        
+        from gemini_service import split_subtitle_text
+        logger.info(f"字幕分割リクエスト: {len(text)}文字 → 最大{max_length}文字/セグメント")
+        result = split_subtitle_text(text, api_key, max_length)
+        logger.info(f"字幕分割完了: {len(result)}セグメント")
+        return {"status": "success", "segments": result}
+    except ValueError as e:
+        logger.error(f"字幕分割エラー: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"字幕分割エラー: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
 # WebSocket（進捗通知用）
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):

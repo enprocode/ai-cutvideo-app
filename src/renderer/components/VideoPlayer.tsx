@@ -107,6 +107,116 @@ export default function VideoPlayer({
     };
   }, [videoRef, textOverlayItems, textStyle]);
 
+  // テキストを行に分割する関数（日本語と英語に対応）
+  const wrapText = (
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    maxWidth: number
+  ): string[] => {
+    // 最大幅を設定（画面幅の70%程度、最小でも150px）
+    const actualMaxWidth = Math.max(maxWidth * 0.7, 150);
+    const lines: string[] = [];
+    
+    // 日本語かどうかを判定（ひらがな、カタカナ、漢字、句読点など）
+    const isJapanese = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF\u3000-\u303F]/.test(text);
+    
+    // 最大文字数制限（日本語: 25文字/行、英語: 40文字/行）
+    const maxCharsPerLine = isJapanese ? 25 : 40;
+    
+    if (isJapanese) {
+      // 日本語の場合：文字単位で分割
+      let currentLine = '';
+      
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        const testLine = currentLine + char;
+        const metrics = ctx.measureText(testLine);
+        const testWidth = metrics.width;
+
+        // 幅制限または文字数制限に達した場合
+        if ((testWidth > actualMaxWidth || currentLine.length >= maxCharsPerLine) && currentLine.length > 0) {
+          // 現在の行を保存して新しい行を開始
+          lines.push(currentLine);
+          currentLine = char;
+          
+          // 最大2行まで（それ以上は省略）
+          if (lines.length >= 2) {
+            // 最後の行に「...」を追加（最大文字数以内に収める）
+            let truncatedLine = currentLine;
+            if (truncatedLine.length > maxCharsPerLine - 3) {
+              truncatedLine = truncatedLine.substring(0, maxCharsPerLine - 3);
+            }
+            lines.push(truncatedLine + '...');
+            return lines;
+          }
+        } else {
+          currentLine = testLine;
+        }
+      }
+
+      // 最後の行を追加（2行を超える場合は省略）
+      if (currentLine.length > 0) {
+        if (lines.length >= 2) {
+          // 既に2行ある場合は、最後の行を省略
+          let truncatedLine = currentLine;
+          if (truncatedLine.length > maxCharsPerLine - 3) {
+            truncatedLine = truncatedLine.substring(0, maxCharsPerLine - 3);
+          }
+          lines.push(truncatedLine + '...');
+        } else {
+          lines.push(currentLine);
+        }
+      }
+    } else {
+      // 英語の場合：単語単位で分割
+      const words = text.split(/\s+/);
+      let currentLine = '';
+
+      for (let i = 0; i < words.length; i++) {
+        const word = words[i];
+        const testLine = currentLine ? `${currentLine} ${word}` : word;
+        const metrics = ctx.measureText(testLine);
+        const testWidth = metrics.width;
+
+        // 幅制限または文字数制限に達した場合
+        if ((testWidth > actualMaxWidth || testLine.length >= maxCharsPerLine) && currentLine.length > 0) {
+          // 現在の行を保存して新しい行を開始
+          lines.push(currentLine);
+          currentLine = word;
+          
+          // 最大2行まで（それ以上は省略）
+          if (lines.length >= 2) {
+            // 最後の行に「...」を追加
+            let truncatedLine = currentLine;
+            if (truncatedLine.length > maxCharsPerLine - 3) {
+              truncatedLine = truncatedLine.substring(0, maxCharsPerLine - 3);
+            }
+            lines.push(truncatedLine + '...');
+            return lines;
+          }
+        } else {
+          currentLine = testLine;
+        }
+      }
+
+      // 最後の行を追加（2行を超える場合は省略）
+      if (currentLine.length > 0) {
+        if (lines.length >= 2) {
+          // 既に2行ある場合は、最後の行を省略
+          let truncatedLine = currentLine;
+          if (truncatedLine.length > maxCharsPerLine - 3) {
+            truncatedLine = truncatedLine.substring(0, maxCharsPerLine - 3);
+          }
+          lines.push(truncatedLine + '...');
+        } else {
+          lines.push(currentLine);
+        }
+      }
+    }
+
+    return lines;
+  };
+
   const drawText = (
     ctx: CanvasRenderingContext2D,
     item: TextOverlayItem,
@@ -129,15 +239,19 @@ export default function VideoPlayer({
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    // テキストを行に分割
+    const lines = wrapText(ctx, item.text, canvasWidth);
+    const lineHeight = fontSize * 1.2; // 行間を含む高さ
+    const totalHeight = lines.length * lineHeight;
+
     // 位置を計算
     let x = item.x !== undefined ? item.x : canvasWidth / 2;
     let y = item.y !== undefined ? item.y : 0;
 
     if (position === 'top') {
-      y = 20 + fontSize / 2;
+      y = 20 + totalHeight / 2;
     } else if (position === 'bottom') {
-      const metrics = ctx.measureText(item.text);
-      y = canvasHeight - 20 - fontSize / 2;
+      y = canvasHeight - 20 - totalHeight / 2;
     } else if (position === 'center') {
       y = canvasHeight / 2;
     } else if (position === 'custom' && item.x !== undefined && item.y !== undefined) {
@@ -145,12 +259,17 @@ export default function VideoPlayer({
       y = item.y;
     }
 
-    // 背景を描画
+    // 背景を描画（複数行に対応）
     if (backgroundColor) {
-      const metrics = ctx.measureText(item.text);
-      const textWidth = metrics.width;
-      const textHeight = fontSize;
+      let maxTextWidth = 0;
+      lines.forEach(line => {
+        const metrics = ctx.measureText(line);
+        maxTextWidth = Math.max(maxTextWidth, metrics.width);
+      });
+
       const padding = 10;
+      const textWidth = maxTextWidth;
+      const textHeight = totalHeight;
 
       ctx.fillStyle = backgroundColor;
       ctx.globalAlpha = backgroundAlpha;
@@ -163,16 +282,21 @@ export default function VideoPlayer({
       ctx.globalAlpha = 1.0;
     }
 
-    // アウトラインを描画
-    if (outlineColor && outlineWidth) {
-      ctx.strokeStyle = outlineColor;
-      ctx.lineWidth = outlineWidth;
-      ctx.strokeText(item.text, x, y);
-    }
+    // 各行を描画
+    lines.forEach((line, index) => {
+      const lineY = y - totalHeight / 2 + (index + 0.5) * lineHeight;
 
-    // テキストを描画
-    ctx.fillStyle = fontColor;
-    ctx.fillText(item.text, x, y);
+      // アウトラインを描画
+      if (outlineColor && outlineWidth) {
+        ctx.strokeStyle = outlineColor;
+        ctx.lineWidth = outlineWidth;
+        ctx.strokeText(line, x, lineY);
+      }
+
+      // テキストを描画
+      ctx.fillStyle = fontColor;
+      ctx.fillText(line, x, lineY);
+    });
   };
 
   return (
