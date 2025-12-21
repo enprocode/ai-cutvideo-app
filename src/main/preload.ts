@@ -56,5 +56,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('analyze-with-gemini', transcription, apiKey, videoDescription),
   getGeminiRateLimitStats: () =>
     ipcRenderer.invoke('get-gemini-rate-limit-stats'),
+  saveTranscription: (transcription: any[], videoPath: string) =>
+    ipcRenderer.invoke('save-transcription', transcription, videoPath),
+  loadTranscription: () =>
+    ipcRenderer.invoke('load-transcription'),
+  createProject: (projectName: string) =>
+    ipcRenderer.invoke('create-project', projectName),
+  selectProject: () =>
+    ipcRenderer.invoke('select-project'),
+  getProjectFolders: (projectPath: string) =>
+    ipcRenderer.invoke('get-project-folders', projectPath),
 });
 

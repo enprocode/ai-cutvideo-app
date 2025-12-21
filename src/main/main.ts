@@ -29,6 +29,8 @@ try {
 
 import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import * as os from 'os';
+import * as fs from 'fs/promises';
+import * as fsSync from 'fs';
 // @ts-ignore - electron-logの型定義が含まれていない場合がある
 import log from 'electron-log';
 import { startPythonServer, stopPythonServer, callPythonAPI, isServerReady } from './python-server';
@@ -680,6 +682,188 @@ ipcMain.handle('open-log-file', () => {
   const { shell } = require('electron');
   const logPath = log.transports.file.getFile().path;
   shell.showItemInFolder(logPath);
+});
+
+// 文字起こしデータの保存・読み込み
+ipcMain.handle('save-transcription', async (_, transcription: any[], videoPath: string) => {
+  try {
+    const result = await dialog.showSaveDialog(mainWindow!, {
+      title: '文字起こしデータを保存',
+      defaultPath: `transcription_${Date.now()}.json`,
+      filters: [
+        { name: 'JSON Files', extensions: ['json'] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { success: false, message: '保存がキャンセルされました' };
+    }
+
+    const data = {
+      videoPath,
+      transcription,
+      createdAt: new Date().toISOString(),
+      version: '1.0'
+    };
+
+    await fs.writeFile(result.filePath, JSON.stringify(data, null, 2), 'utf-8');
+    log.info('文字起こしデータを保存しました:', result.filePath);
+    return { success: true, filePath: result.filePath };
+  } catch (error: any) {
+    log.error('文字起こしデータの保存エラー:', error);
+    return { success: false, message: error.message };
+  }
+});
+
+ipcMain.handle('load-transcription', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: '文字起こしデータを読み込む',
+      filters: [
+        { name: 'JSON Files', extensions: ['json'] },
+        { name: 'All Files', extensions: ['*'] }
+      ],
+      properties: ['openFile']
+    });
+
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { success: false, message: '読み込みがキャンセルされました' };
+    }
+
+    const filePath = result.filePaths[0];
+    const fileContent = await fs.readFile(filePath, 'utf-8');
+    const data = JSON.parse(fileContent);
+
+    log.info('文字起こしデータを読み込みました:', filePath);
+    return { 
+      success: true, 
+      videoPath: data.videoPath || '',
+      transcription: data.transcription || [],
+      filePath 
+    };
+  } catch (error: any) {
+    log.error('文字起こしデータの読み込みエラー:', error);
+    return { success: false, message: error.message };
+  }
+});
+
+// プロジェクト管理
+function ensureProjectFolders(projectPath: string): void {
+  const folders = ['videos', 'transcriptions', 'analysis', 'exports'];
+  folders.forEach(folder => {
+    const folderPath = path.join(projectPath, folder);
+    if (!fsSync.existsSync(folderPath)) {
+      fsSync.mkdirSync(folderPath, { recursive: true });
+      log.info(`プロジェクトフォルダを作成しました: ${folderPath}`);
+    }
+  });
+}
+
+ipcMain.handle('create-project', async (_, projectName: string) => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'プロジェクトフォルダを選択',
+      properties: ['openDirectory', 'createDirectory']
+    });
+
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { success: false, message: 'プロジェクトフォルダの選択がキャンセルされました' };
+    }
+
+    const projectDir = result.filePaths[0];
+    const projectPath = path.join(projectDir, projectName);
+    
+    // プロジェクトフォルダが既に存在する場合はエラー
+    if (fsSync.existsSync(projectPath)) {
+      return { success: false, message: '同じ名前のプロジェクトが既に存在します' };
+    }
+
+    // プロジェクトフォルダを作成
+    fsSync.mkdirSync(projectPath, { recursive: true });
+    ensureProjectFolders(projectPath);
+
+    // プロジェクト情報を保存
+    const projectInfo = {
+      name: projectName,
+      path: projectPath,
+      createdAt: new Date().toISOString()
+    };
+    const infoPath = path.join(projectPath, 'project.json');
+    await fs.writeFile(infoPath, JSON.stringify(projectInfo, null, 2), 'utf-8');
+
+    log.info('プロジェクトを作成しました:', projectPath);
+    return { success: true, projectPath, projectInfo };
+  } catch (error: any) {
+    log.error('プロジェクト作成エラー:', error);
+    return { success: false, message: error.message };
+  }
+});
+
+ipcMain.handle('select-project', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: 'プロジェクトフォルダを選択',
+      properties: ['openDirectory']
+    });
+
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { success: false, message: 'プロジェクトフォルダの選択がキャンセルされました' };
+    }
+
+    const projectPath = result.filePaths[0];
+    
+    // project.jsonが存在するか確認
+    const infoPath = path.join(projectPath, 'project.json');
+    let projectInfo: { name: string; path: string; createdAt: string } | null = null;
+    if (fsSync.existsSync(infoPath)) {
+      const fileContent = await fs.readFile(infoPath, 'utf-8');
+      projectInfo = JSON.parse(fileContent);
+    } else {
+      // project.jsonが存在しない場合は、フォルダ名をプロジェクト名として使用
+      projectInfo = {
+        name: path.basename(projectPath),
+        path: projectPath,
+        createdAt: new Date().toISOString()
+      };
+      // フォルダ構造を確認・作成
+      ensureProjectFolders(projectPath);
+    }
+
+    log.info('プロジェクトを選択しました:', projectPath);
+    return { success: true, projectPath, projectInfo };
+  } catch (error: any) {
+    log.error('プロジェクト選択エラー:', error);
+    return { success: false, message: error.message };
+  }
+});
+
+ipcMain.handle('get-project-path', async () => {
+  // localStorageからプロジェクトパスを取得（IPC経由で取得できないため、レンダラーから渡す）
+  return { success: false, projectPath: null };
+});
+
+ipcMain.handle('get-project-folders', async (_, projectPath: string) => {
+  try {
+    if (!projectPath || !fsSync.existsSync(projectPath)) {
+      return { success: false, message: 'プロジェクトパスが無効です' };
+    }
+
+    ensureProjectFolders(projectPath);
+    
+    return {
+      success: true,
+      folders: {
+        videos: path.join(projectPath, 'videos'),
+        transcriptions: path.join(projectPath, 'transcriptions'),
+        analysis: path.join(projectPath, 'analysis'),
+        exports: path.join(projectPath, 'exports')
+      }
+    };
+  } catch (error: any) {
+    log.error('プロジェクトフォルダ取得エラー:', error);
+    return { success: false, message: error.message };
+  }
 });
 
 // レンダラープロセスからのログをメインプロセスで処理

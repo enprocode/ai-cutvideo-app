@@ -14,7 +14,8 @@ import ExportSettings from '@/renderer/components/ExportSettings';
 import TemplateManager from '@/renderer/components/TemplateManager';
 import Settings from '@/renderer/components/Settings';
 import LogViewer from '@/renderer/components/LogViewer';
-import { TranscriptionSegment, VideoCut, TextStyle, ExportSettings as ExportSettingsType } from '@/shared/types';
+import ProjectManager from '@/renderer/components/ProjectManager';
+import { TranscriptionSegment, VideoCut, TextStyle, TextOverlayItem, ExportSettings as ExportSettingsType } from '@/shared/types';
 import { logger } from '@/renderer/utils/logger';
 
 function App() {
@@ -45,6 +46,7 @@ function App() {
     fontColor: '#FFFFFF',
     position: 'bottom',
   });
+  const [textOverlayItems, setTextOverlayItems] = useState<TextOverlayItem[]>([]);
   const [exportSettings, setExportSettings] = useState<ExportSettingsType>({
     resolution: '1080p',
     bitrate: '5000k',
@@ -52,6 +54,8 @@ function App() {
     audioQuality: 128,
   });
   const [showSettings, setShowSettings] = useState(false);
+  const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [projectFolders, setProjectFolders] = useState<{ videos: string; transcriptions: string; analysis: string; exports: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const handleVideoLoad = (filePath: string, isYouTube: boolean) => {
@@ -66,7 +70,21 @@ function App() {
     // パス全体をエンコード（スラッシュはエンコードしない）
     const encodedPath = normalizedPath.split('/').map(segment => encodeURIComponent(segment)).join('/');
     setVideoUrl(`file://${encodedPath}`);
-    setTranscription([]);
+    
+    // 保存された文字起こしデータを確認
+    const savedTranscription = localStorage.getItem(`transcription_${filePath}`);
+    if (savedTranscription) {
+      try {
+        const parsed = JSON.parse(savedTranscription);
+        setTranscription(parsed);
+        logger.info('[App] 保存された文字起こしデータを読み込みました');
+      } catch (error) {
+        logger.error('[App] 保存された文字起こしデータの読み込みに失敗しました:', error);
+        setTranscription([]);
+      }
+    } else {
+      setTranscription([]);
+    }
     setCuts([]);
   };
 
@@ -91,6 +109,14 @@ function App() {
       const segments = await (window as any).electronAPI.transcribeAudio(audioPath, 'ja');
       setTranscriptionProgress(100);
       setTranscription(segments);
+      
+      // 文字起こしデータをlocalStorageに自動保存
+      try {
+        localStorage.setItem(`transcription_${videoPath}`, JSON.stringify(segments));
+        logger.info('[App] 文字起こしデータを自動保存しました');
+      } catch (error) {
+        logger.warn('[App] 文字起こしデータの自動保存に失敗しました:', error);
+      }
     } catch (error: any) {
       logger.error('文字起こしエラー:', error);
       alert(`文字起こしに失敗しました: ${error.message}`);
@@ -104,7 +130,16 @@ function App() {
     if (!videoPath) return;
 
     try {
-      const outputPath = `/tmp/cut_${cut.start}_${cut.end}.mp4`;
+      // エクスポート先を決定（プロジェクトフォルダがあれば使用、なければ一時フォルダ）
+      let outputPath: string;
+      if (projectFolders) {
+        const videoName = videoPath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '') || 'video';
+        const timestamp = `${Math.floor(cut.start)}_${Math.floor(cut.end)}`;
+        outputPath = `${projectFolders.exports}/${videoName}_${timestamp}.mp4`;
+      } else {
+        outputPath = `/tmp/cut_${cut.start}_${cut.end}.mp4`;
+      }
+
       await (window as any).electronAPI.processVideo(
         videoPath,
         outputPath,
@@ -113,13 +148,15 @@ function App() {
         exportSettings  // エクスポート設定を渡す
       );
       alert('切り抜き動画をエクスポートしました: ' + outputPath);
+      logger.info('[App] 動画をエクスポートしました:', outputPath);
     } catch (error) {
       logger.error('エクスポートエラー:', error);
       alert('エクスポートに失敗しました');
     }
   };
 
-  const handleTextOverlayConfigChange = (config: { text: any[]; style: TextStyle }) => {
+  const handleTextOverlayConfigChange = (config: { text: TextOverlayItem[]; style: TextStyle }) => {
+    setTextOverlayItems(config.text);
     setTextStyle(config.style);
   };
 
@@ -128,11 +165,29 @@ function App() {
     setExportSettings(template.exportSettings);
   };
 
+  const handleProjectChange = async (newProjectPath: string | null, projectInfo: any) => {
+    setProjectPath(newProjectPath);
+    if (newProjectPath) {
+      try {
+        const result = await (window as any).electronAPI.getProjectFolders(newProjectPath);
+        if (result.success && result.folders) {
+          setProjectFolders(result.folders);
+          logger.info('[App] プロジェクトフォルダを設定しました:', result.folders);
+        }
+      } catch (error: any) {
+        logger.error('[App] プロジェクトフォルダ取得エラー:', error);
+      }
+    } else {
+      setProjectFolders(null);
+    }
+  };
+
   return (
     <div className="app">
       <header>
         <h1>AI切り抜き動画作成アプリ</h1>
         <div className="header-right">
+          <ProjectManager onProjectChange={handleProjectChange} />
           <LogViewer />
           <button onClick={() => setShowSettings(true)} className="btn-settings">
             設定
@@ -148,10 +203,16 @@ function App() {
         <VideoInput
           onVideoLoad={handleVideoLoad}
           onLoadingChange={setIsLoading}
+          projectFolders={projectFolders}
         />
       ) : (
         <div className="main-content">
-          <VideoPlayer videoRef={videoRef} src={videoUrl} />
+          <VideoPlayer 
+            videoRef={videoRef} 
+            src={videoUrl}
+            textOverlayItems={textOverlayItems}
+            textStyle={textStyle}
+          />
           
           <div className="controls">
             <button onClick={handleTranscribe} disabled={isTranscribing}>
@@ -175,11 +236,26 @@ function App() {
             <>
               <TranscriptionView
                 segments={transcription}
+                videoPath={videoPath}
                 onSegmentClick={(start) => {
                   videoRef.current!.currentTime = start;
                 }}
+                onTranscriptionLoad={(loadedTranscription, loadedVideoPath) => {
+                  setTranscription(loadedTranscription);
+                  // 動画パスが異なる場合は動画も読み込む
+                  if (loadedVideoPath !== videoPath) {
+                    handleVideoLoad(loadedVideoPath, false);
+                  }
+                }}
               />
-              <AISceneDetector transcription={transcription} onCutAdd={setCuts} />
+              <AISceneDetector 
+                transcription={transcription} 
+                videoPath={videoPath}
+                onCutAdd={setCuts}
+                onHighlightsLoad={(highlights) => {
+                  // 必要に応じて処理
+                }}
+              />
             </>
           )}
 
