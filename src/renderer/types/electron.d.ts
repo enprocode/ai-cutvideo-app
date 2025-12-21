@@ -30,6 +30,8 @@ export interface ElectronAPI {
   getProjectFolders: (projectPath: string) => Promise<{ success: boolean; folders?: { videos: string; transcriptions: string; analysis: string; exports: string }; message?: string }>;
   onTranscriptionProgress: (callback: (progress: any) => void) => void;
   getSystemFonts: () => Promise<{ success: boolean; fonts: string[]; error?: string }>;
+  findClipsWithClipsAI: (videoPath: string, minDuration: number, maxDuration: number) => Promise<Array<{ id: number; start_time: number; end_time: number; duration: number; text: string }>>;
+  batchCreateClipsWithClipsAI: (videoPath: string, clips: any[], outputDir: string, aspectRatio?: number[], filenameTemplate?: string) => Promise<string[]>;
 }
 
 declare global {

@@ -16,6 +16,7 @@ import Settings from '@/renderer/components/Settings';
 import LogViewer from '@/renderer/components/LogViewer';
 import ProjectManager from '@/renderer/components/ProjectManager';
 import Tabs from '@/renderer/components/Tabs';
+import ClipsAIPanel from '@/renderer/components/ClipsAIPanel';
 import { TranscriptionSegment, VideoCut, TextStyle, TextOverlayItem, ExportSettings as ExportSettingsType } from '@/shared/types';
 import { logger } from '@/renderer/utils/logger';
 import { sanitizeFilename } from '@/renderer/utils/filename';
@@ -419,6 +420,17 @@ function App() {
                           onCutAdd={setCuts}
                           onHighlightsLoad={(highlights) => {
                             // 必要に応じて処理
+                          }}
+                        />
+                      </div>
+                      <div className="panel-section">
+                        <ClipsAIPanel 
+                          videoPath={videoPath}
+                          projectFolders={projectFolders}
+                          onClipsDetected={(clips) => {
+                            // 検出されたクリップを既存のcutsに追加（オプション）
+                            // または別の状態として管理
+                            logger.info('[App] Clips AIでクリップを検出しました:', clips.length);
                           }}
                         />
                       </div>

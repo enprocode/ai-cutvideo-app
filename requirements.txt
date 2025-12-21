@@ -24,6 +24,11 @@ websockets>=14.0
 # HTTPリクエスト
 requests>=2.31.0
 
-# NumPy 2.xの互換性問題を回避するため、NumPy 1.xを使用
-# torch/faster-whisperがNumPy 1.xでコンパイルされているため
-numpy>=1.24.0,<2.0.0
+# NumPyのバージョン指定
+# whisperxはNumPy 2.xを要求するため、NumPy 2.xも許可
+# 既存のパッケージ（torch/faster-whisper）もNumPy 2.xで動作するはずです
+numpy>=1.24.0
+
+# Clips AI関連
+clipsai>=0.1.0
+git+https://github.com/m-bain/whisperx.git

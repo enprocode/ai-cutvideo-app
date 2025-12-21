@@ -66,6 +66,25 @@ class GeminiAnalyzeRequest(BaseModel):
     api_key: str
     video_description: Optional[str] = None
 
+class FindClipsRequest(BaseModel):
+    video_path: str
+    min_clip_duration: float = 5.0
+    max_clip_duration: float = 60.0
+
+class CreateClipRequest(BaseModel):
+    video_path: str
+    start_time: float
+    end_time: float
+    output_path: str
+    aspect_ratio: Optional[List[int]] = None  # [width, height]
+
+class BatchCreateClipsRequest(BaseModel):
+    video_path: str
+    clips: List[dict]  # [{"start_time": float, "end_time": float, ...}, ...]
+    output_dir: str
+    aspect_ratio: Optional[List[int]] = None
+    filename_template: str = "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4"
+
 # ルート
 @app.get("/")
 async def root():
@@ -567,6 +586,94 @@ async def split_subtitle(request: dict):
     except Exception as e:
         logger.error(f"字幕分割エラー: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+# Clips AI API
+@app.post("/api/clipsai/find-clips")
+async def find_clips(request: FindClipsRequest):
+    """Clips AIで自動的にクリップを検出"""
+    try:
+        from clipsai_service import get_clipsai_service
+        service = get_clipsai_service()
+        clips = await service.find_clips(
+            request.video_path,
+            request.min_clip_duration,
+            request.max_clip_duration
+        )
+        return {"status": "success", "clips": clips}
+    except Exception as e:
+        logger.error(f"クリップ検出エラー: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/clipsai/create-clip")
+async def create_clip(request: CreateClipRequest):
+    """MoviePyでクリップを作成"""
+    try:
+        from clipsai_service import get_clipsai_service
+        service = get_clipsai_service()
+        aspect_ratio = tuple(request.aspect_ratio) if request.aspect_ratio else None
+        result_path = await service.create_clip(
+            request.video_path,
+            request.start_time,
+            request.end_time,
+            request.output_path,
+            aspect_ratio
+        )
+        return {"status": "success", "path": result_path}
+    except Exception as e:
+        logger.error(f"クリップ作成エラー: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/clipsai/batch-create-clips")
+async def batch_create_clips(request: BatchCreateClipsRequest):
+    """複数のクリップを一括で作成"""
+    try:
+        from clipsai_service import get_clipsai_service
+        service = get_clipsai_service()
+        aspect_ratio = tuple(request.aspect_ratio) if request.aspect_ratio else None
+        output_paths = await service.batch_create_clips(
+            request.video_path,
+            request.clips,
+            request.output_dir,
+            aspect_ratio,
+            request.filename_template
+        )
+        return {"status": "success", "paths": output_paths, "count": len(output_paths)}
+    except Exception as e:
+        logger.error(f"バッチクリップ作成エラー: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.websocket("/ws/clipsai/find-clips")
+async def find_clips_websocket(websocket: WebSocket):
+    """WebSocket経由でクリップ検出（進捗通知付き）"""
+    await websocket.accept()
+    try:
+        data = await websocket.receive_json()
+        video_path = data.get('video_path')
+        min_duration = data.get('min_clip_duration', 5.0)
+        max_duration = data.get('max_clip_duration', 60.0)
+        
+        if not video_path:
+            await websocket.send_json({"type": "error", "error": "video_pathが必要です"})
+            await websocket.close()
+            return
+        
+        from clipsai_service import get_clipsai_service
+        service = get_clipsai_service()
+        
+        # 進捗通知を送信しながら処理
+        await websocket.send_json({"type": "progress", "message": "文字起こしを実行中..."})
+        clips = await service.find_clips(video_path, min_duration, max_duration)
+        
+        await websocket.send_json({
+            "type": "complete",
+            "clips": clips
+        })
+        
+    except Exception as e:
+        logger.error(f"クリップ検出WebSocketエラー: {e}", exc_info=True)
+        await websocket.send_json({"type": "error", "error": str(e)})
+    finally:
+        await websocket.close()
 
 # WebSocket（進捗通知用）
 @app.websocket("/ws")

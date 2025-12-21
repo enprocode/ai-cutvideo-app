@@ -62,6 +62,10 @@ pip install -r requirements.txt
 - GPU版が必要な場合は、[INSTALL_PYTHON.md](doc/INSTALL_PYTHON.md)を参照してください
 - 詳細は[INSTALL_PYTHON.md](doc/INSTALL_PYTHON.md)を参照してください
 
+**注意（Clips AI機能使用時）**:
+- Clips AI機能を使用する場合、`whisperx`がNumPy 2.xを要求するため、NumPyが2.xにアップグレードされます
+- 既存のパッケージ（torch/faster-whisper）もNumPy 2.xで動作するはずですが、問題が発生した場合は報告してください
+
 4. 環境変数を設定（オプション）
 `.env`ファイルを作成し、以下を設定：
 ```

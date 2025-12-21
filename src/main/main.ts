@@ -328,6 +328,46 @@ ipcMain.handle('analyze-with-gemini', async (_, transcription: any[], apiKey: st
   }
 });
 
+ipcMain.handle('clipsai-find-clips', async (_, videoPath: string, minDuration: number, maxDuration: number) => {
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    log.info('Clips AIクリップ検出を開始:', { videoPath, minDuration, maxDuration });
+    const result = await callPythonAPI('/api/clipsai/find-clips', 'POST', {
+      video_path: videoPath,
+      min_clip_duration: minDuration,
+      max_clip_duration: maxDuration
+    });
+    log.info('Clips AIクリップ検出が完了しました:', { clips: result.clips?.length || 0 });
+    return result.clips;
+  } catch (error: any) {
+    log.error('Clips AIクリップ検出エラー:', error);
+    throw new Error(`クリップ検出に失敗しました: ${error.message}`);
+  }
+});
+
+ipcMain.handle('clipsai-batch-create-clips', async (_, videoPath: string, clips: any[], outputDir: string, aspectRatio?: number[], filenameTemplate?: string) => {
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    log.info('Clips AIバッチクリップ作成を開始:', { videoPath, clipsCount: clips.length, outputDir });
+    const result = await callPythonAPI('/api/clipsai/batch-create-clips', 'POST', {
+      video_path: videoPath,
+      clips: clips,
+      output_dir: outputDir,
+      aspect_ratio: aspectRatio,
+      filename_template: filenameTemplate || "clip_{id:03d}_{start:.1f}s-{end:.1f}s.mp4"
+    });
+    log.info('Clips AIバッチクリップ作成が完了しました:', { count: result.count });
+    return result.paths;
+  } catch (error: any) {
+    log.error('Clips AIバッチクリップ作成エラー:', error);
+    throw new Error(`バッチクリップ作成に失敗しました: ${error.message}`);
+  }
+});
+
 // エラーログの頻度制限（同じエラーを繰り返しログに出力しない）
 let lastRateLimitErrorTime = 0;
 const RATE_LIMIT_ERROR_LOG_INTERVAL = 10000; // 10秒ごとに1回だけログに出力
