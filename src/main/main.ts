@@ -74,8 +74,10 @@ function createWindow() {
 
   // ウィンドウが準備できたら表示
   mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
-    mainWindow?.setProgressBar(-1); // プログレスバーを非表示
+    if (mainWindow) {
+      mainWindow.show();
+      mainWindow.setProgressBar(-1); // プログレスバーを非表示
+    }
   });
 
   // レンダラープロセスのログも表示
@@ -97,23 +99,33 @@ function createWindow() {
   // レンダラーのJavaScriptエラーをキャッチ
   mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
     log.error('ページの読み込みに失敗しました:', { errorCode, errorDescription, validatedURL });
-    mainWindow?.setProgressBar(-1); // エラー時はプログレスバーを非表示
+    if (mainWindow) {
+      mainWindow.setProgressBar(-1); // エラー時はプログレスバーを非表示
+    }
   });
 
   // ページの読み込み進捗をプログレスバーに反映
   mainWindow.webContents.on('did-start-loading', () => {
-    mainWindow?.setProgressBar(0.2);
+    if (mainWindow) {
+      mainWindow.setProgressBar(0.2);
+    }
   });
 
   mainWindow.webContents.on('did-frame-finish-load', () => {
-    mainWindow?.setProgressBar(0.5);
+    if (mainWindow) {
+      mainWindow.setProgressBar(0.5);
+    }
   });
 
   mainWindow.webContents.on('did-finish-load', () => {
-    mainWindow?.setProgressBar(0.8);
-    setTimeout(() => {
-      mainWindow?.setProgressBar(-1); // 読み込み完了後、プログレスバーを非表示
-    }, 500);
+    if (mainWindow) {
+      mainWindow.setProgressBar(0.8);
+      setTimeout(() => {
+        if (mainWindow) {
+          mainWindow.setProgressBar(-1); // 読み込み完了後、プログレスバーを非表示
+        }
+      }, 500);
+    }
   });
 
   // レンダラーのJavaScriptエラーをキャッチ
@@ -125,64 +137,44 @@ function createWindow() {
     log.error('レンダラープロセスがクラッシュしました:', { killed });
   });
 
-  // まずローディング画面を表示
-  const loadingPath = path.join(__dirname, '../renderer/loading.html');
-  log.info('ローディング画面を表示:', loadingPath);
-  mainWindow.loadFile(loadingPath).catch((error) => {
-    log.error('ローディング画面の読み込みに失敗しました:', error);
-  });
-
   // 開発モードの判定（NODE_ENVが設定されていない場合も開発モードとみなす）
   const isDevelopment = process.env.NODE_ENV !== 'production';
   
-  if (isDevelopment) {
-    log.info('開発モード: http://localhost:5173 を読み込みます');
-    mainWindow.webContents.openDevTools();
-    
-    // Viteサーバーが起動するまでポーリングで確認
-    const checkViteServer = async (retries = 30) => {
-      try {
-        const http = require('http');
-        const checkServer = () => {
-          return new Promise<boolean>((resolve) => {
-            const req = http.get('http://localhost:5173', (res: any) => {
-              resolve(true);
-            });
-            req.on('error', () => {
-              resolve(false);
-            });
-            req.setTimeout(1000, () => {
-              req.destroy();
-              resolve(false);
-            });
+  // Viteサーバーが起動するまでポーリングで確認
+  const checkViteServer = async (retries = 30) => {
+    try {
+      const http = require('http');
+      const checkServer = () => {
+        return new Promise<boolean>((resolve) => {
+          const req = http.get('http://localhost:5173', (res: any) => {
+            resolve(true);
           });
-        };
-        
-        const isReady = await checkServer();
-        if (isReady) {
-          log.info('Viteサーバーが起動しました');
-          mainWindow?.setProgressBar(0.7);
-          mainWindow?.loadURL('http://localhost:5173').catch((error) => {
-            log.error('Viteサーバーへの接続に失敗しました:', error);
-            mainWindow?.setProgressBar(-1);
+          req.on('error', () => {
+            resolve(false);
           });
-        } else if (retries > 0) {
-          log.info(`Viteサーバーの起動を待っています... (残り${retries}回)`);
-          // プログレスバーを更新（待機中）
-          const progress = 0.3 + (30 - retries) * 0.01;
-          mainWindow?.setProgressBar(Math.min(progress, 0.6));
-          setTimeout(() => checkViteServer(retries - 1), 1000);
-        } else {
-          log.warn('Viteサーバーが起動しませんでした。フォールバック: ビルド済みファイルを読み込みます');
-          mainWindow?.setProgressBar(0.7);
-          const rendererPath = path.join(__dirname, '../renderer/index.html');
-          mainWindow?.loadFile(rendererPath).catch((err) => {
-            log.error('ファイルの読み込みにも失敗しました:', err);
-            mainWindow?.setProgressBar(-1);
+          req.setTimeout(1000, () => {
+            req.destroy();
+            resolve(false);
           });
-        }
-      } catch (error) {
-        log.error('Viteサーバーの確認中にエラーが発生しました:', error);
+        });
+      };
+      
+      const isReady = await checkServer();
+      if (isReady) {
+        log.info('Viteサーバーが起動しました');
+        mainWindow?.setProgressBar(0.7);
+        mainWindow?.loadURL('http://localhost:5173').catch((error) => {
+          log.error('Viteサーバーへの接続に失敗しました:', error);
+          mainWindow?.setProgressBar(-1);
+        });
+      } else if (retries > 0) {
+        log.info(`Viteサーバーの起動を待っています... (残り${retries}回)`);
+        // プログレスバーを更新（待機中）
+        const progress = 0.3 + (30 - retries) * 0.01;
+        mainWindow?.setProgressBar(Math.min(progress, 0.6));
+        setTimeout(() => checkViteServer(retries - 1), 1000);
+      } else {
+        log.warn('Viteサーバーが起動しませんでした。フォールバック: ビルド済みファイルを読み込みます');
         mainWindow?.setProgressBar(0.7);
         const rendererPath = path.join(__dirname, '../renderer/index.html');
         mainWindow?.loadFile(rendererPath).catch((err) => {
@@ -190,17 +182,75 @@ function createWindow() {
           mainWindow?.setProgressBar(-1);
         });
       }
-    };
-    
-    checkViteServer();
+    } catch (error) {
+      log.error('Viteサーバーの確認中にエラーが発生しました:', error);
+      mainWindow?.setProgressBar(0.7);
+      const rendererPath = path.join(__dirname, '../renderer/index.html');
+      mainWindow?.loadFile(rendererPath).catch((err) => {
+        log.error('ファイルの読み込みにも失敗しました:', err);
+        mainWindow?.setProgressBar(-1);
+      });
+    }
+  };
+  
+  if (isDevelopment) {
+    log.info('開発モード: http://localhost:5173 を読み込みます');
+    if (mainWindow) {
+      mainWindow.webContents.openDevTools();
+      
+      // まずローディング画面を表示
+      const loadingPath = path.join(__dirname, '../renderer/loading.html');
+      log.info('ローディング画面を表示:', loadingPath);
+      
+      // ローディング画面を読み込んでから、Viteサーバーのチェックを開始
+      mainWindow.loadFile(loadingPath).then(() => {
+        log.info('ローディング画面の読み込みが完了しました');
+        // ローディング画面が読み込まれた後、少し待ってからViteサーバーをチェック
+        setTimeout(() => {
+          checkViteServer();
+        }, 500);
+      }).catch((error) => {
+        log.error('ローディング画面の読み込みに失敗しました:', error);
+        // ローディング画面が読み込めない場合、直接Viteサーバーをチェック
+        checkViteServer();
+      });
+    }
   } else {
-    const rendererPath = path.join(__dirname, '../renderer/index.html');
-    log.info('本番モード:', rendererPath);
-    mainWindow.setProgressBar(0.7);
-    mainWindow.loadFile(rendererPath).catch((error) => {
-      log.error('ファイルの読み込みに失敗しました:', error);
-      mainWindow?.setProgressBar(-1);
+    // 本番モード: まずローディング画面を表示
+    if (mainWindow) {
+      const loadingPath = path.join(__dirname, '../renderer/loading.html');
+      log.info('ローディング画面を表示:', loadingPath);
+      mainWindow.loadFile(loadingPath).then(() => {
+        // ローディング画面が読み込まれた後、メインアプリを読み込む
+        setTimeout(() => {
+          if (mainWindow) {
+            const rendererPath = path.join(__dirname, '../renderer/index.html');
+            log.info('本番モード:', rendererPath);
+            mainWindow.setProgressBar(0.7);
+            mainWindow.loadFile(rendererPath).catch((error) => {
+              log.error('ファイルの読み込みに失敗しました:', error);
+              if (mainWindow) {
+                mainWindow.setProgressBar(-1);
+              }
+            });
+          }
+        }, 1000);
+    }).catch((error) => {
+      log.error('ローディング画面の読み込みに失敗しました:', error);
+      // ローディング画面が読み込めない場合、直接メインアプリを読み込む
+      if (mainWindow) {
+        const rendererPath = path.join(__dirname, '../renderer/index.html');
+        log.info('本番モード:', rendererPath);
+        mainWindow.setProgressBar(0.7);
+        mainWindow.loadFile(rendererPath).catch((err) => {
+          log.error('ファイルの読み込みに失敗しました:', err);
+          if (mainWindow) {
+            mainWindow.setProgressBar(-1);
+          }
+        });
+      }
     });
+    }
   }
   
   log.info('ウィンドウの作成が完了しました');
@@ -275,9 +325,20 @@ ipcMain.handle('download-youtube', async (_, url: string) => {
 });
 
 ipcMain.handle('get-youtube-info', async (_, url: string) => {
+  log.info('YouTube情報の取得を開始:', url);
   try {
-    return await getYouTubeInfo(url);
+    const info = await getYouTubeInfo(url);
+    log.info('YouTube情報の取得が完了しました:', info.title);
+    return info;
   } catch (error: any) {
+    log.error('YouTube情報の取得に失敗しました:', error);
+    // エラーの詳細をログに記録
+    if (error.message) {
+      log.error('エラーメッセージ:', error.message);
+    }
+    if (error.stack) {
+      log.error('エラースタック:', error.stack);
+    }
     throw new Error(`YouTube情報の取得に失敗しました: ${error.message}`);
   }
 });
