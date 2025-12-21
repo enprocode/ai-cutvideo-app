@@ -5,16 +5,17 @@
   "main": "dist/main/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:main\" \"npm run dev:renderer\"",
-    "dev:main": "tsc -p tsconfig.main.json && (npx tsc-alias -p tsconfig.main.json || true) && electron dist/main/main.js",
+    "dev:main": "tsc -p tsconfig.main.json && npm run alias:fix && electron dist/main/main.js",
     "dev:renderer": "vite",
     "dev:python": "cd backend && python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload",
     "build": "npm run build:main && npm run build:renderer && electron-builder",
-    "build:main": "tsc -p tsconfig.main.json && (npx tsc-alias -p tsconfig.main.json || true)",
+    "build:main": "tsc -p tsconfig.main.json && npm run alias:fix",
     "build:renderer": "vite build",
     "build:mac": "npm run build && electron-builder --mac",
     "build:win": "npm run build && electron-builder --win",
     "build:all": "npm run build && electron-builder --mac --win",
-    "install:python": "pip install -r requirements.txt"
+    "install:python": "pip install -r requirements.txt",
+    "alias:fix": "node -e \"try { require('child_process').execSync('npx tsc-alias -p tsconfig.main.json', {stdio: 'inherit'}); } catch(e) { console.log('tsc-alias skipped'); }\""
   },
   "keywords": [
     "video",

@@ -74,6 +74,7 @@ export async function startPythonServer(): Promise<void> {
         env: {
           ...process.env,
           PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
           PYTHONPATH: finalBackendPath,
           // OpenMPの重複初期化エラーを回避
           KMP_DUPLICATE_LIB_OK: 'TRUE',
@@ -96,6 +97,7 @@ export async function startPythonServer(): Promise<void> {
       env: {
         ...process.env,
         PYTHONUNBUFFERED: '1',
+        PYTHONIOENCODING: 'utf-8',
         PYTHONPATH: backendPath,
         // OpenMPの重複初期化エラーを回避
         KMP_DUPLICATE_LIB_OK: 'TRUE',
@@ -107,14 +109,14 @@ export async function startPythonServer(): Promise<void> {
 
   // 標準出力・エラー出力をログに記録
   pythonProcess.stdout?.on('data', (data) => {
-    const message = data.toString().trim();
+    const message = data.toString('utf-8').trim();
     if (message) {
       log.info(`[Python Server] ${message}`);
     }
   });
 
   pythonProcess.stderr?.on('data', (data) => {
-    const message = data.toString().trim();
+    const message = data.toString('utf-8').trim();
     if (message) {
       // 不要な警告をフィルタリング
       const ignoredWarnings = [
@@ -231,10 +233,15 @@ function getPythonCommand(): string | null {
   const projectRoot = path.resolve(__dirname, '../..');
   
   // 仮想環境のPythonを優先的に試す
+  // WindowsとMac/Linuxでパスが異なる
+  const isWindows = process.platform === 'win32';
+  const venvBinDir = isWindows ? 'Scripts' : 'bin';
+  const pythonExe = isWindows ? 'python.exe' : 'python';
+  
   const venvPaths = [
-    path.join(projectRoot, 'venv', 'bin', 'python3.12'),
-    path.join(projectRoot, 'venv', 'bin', 'python3'),
-    path.join(projectRoot, 'venv', 'bin', 'python'),
+    path.join(projectRoot, 'venv', venvBinDir, 'python3.12' + (isWindows ? '.exe' : '')),
+    path.join(projectRoot, 'venv', venvBinDir, 'python3' + (isWindows ? '.exe' : '')),
+    path.join(projectRoot, 'venv', venvBinDir, pythonExe),
   ];
   
   for (const venvPath of venvPaths) {
