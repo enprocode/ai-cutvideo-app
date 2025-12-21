@@ -44,8 +44,20 @@ export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputP
         return;
       }
 
-      // 動画をダウンロード
-      const downloadedPath = await (window as any).electronAPI.downloadYouTube(youtubeUrl);
+      // 保存先を選択
+      const safeTitle = info.title.replace(/[^\w\s-]/g, '').substring(0, 100);
+      const defaultFilename = `${safeTitle}.mp4`;
+      const savePath = await (window as any).electronAPI.selectSavePath(defaultFilename);
+
+      if (!savePath) {
+        // 保存先が選択されなかった場合（キャンセル）
+        setIsDownloading(false);
+        onLoadingChange(false);
+        return;
+      }
+
+      // 動画をダウンロード（選択した保存先を使用）
+      const downloadedPath = await (window as any).electronAPI.downloadYouTube(youtubeUrl, savePath);
       onVideoLoad(downloadedPath, true);
     } catch (error: any) {
       alert(`YouTube動画の読み込みに失敗しました: ${error.message}`);

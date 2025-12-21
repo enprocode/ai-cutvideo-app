@@ -14,7 +14,6 @@ import ExportSettings from '@/renderer/components/ExportSettings';
 import TemplateManager from '@/renderer/components/TemplateManager';
 import Settings from '@/renderer/components/Settings';
 import LogViewer from '@/renderer/components/LogViewer';
-import { transcribeAudio } from '@/renderer/services/whisper-service';
 import { TranscriptionSegment, VideoCut, TextStyle, ExportSettings as ExportSettingsType } from '@/shared/types';
 import { logger } from '@/renderer/utils/logger';
 
@@ -70,23 +69,24 @@ function App() {
     
     try {
       // 一時的な音声ファイルパス
-      const audioPath = `/tmp/audio_${Date.now()}.wav`;
+      const os = require('os');
+      const path = require('path');
+      const audioPath = path.join(os.tmpdir(), `audio_${Date.now()}.wav`);
       
       // 音声を抽出（Electron API経由）
+      setTranscriptionProgress(10);
       await (window as any).electronAPI.extractAudio(videoPath, audioPath);
+      setTranscriptionProgress(30);
 
-      // 音声ファイルを読み込み（メインプロセス経由）
-      const audioBuffer = await (window as any).electronAPI.readAudioFile(audioPath);
-      const arrayBuffer = audioBuffer;
-
-      // Whisperで文字起こし
-      const segments = await transcribeAudio(arrayBuffer, 'ja', (progress) => {
-        setTranscriptionProgress(progress);
-      });
+      // Pythonバックエンドで文字起こし
+      logger.info('[App] Pythonバックエンドで文字起こしを実行します');
+      setTranscriptionProgress(50);
+      const segments = await (window as any).electronAPI.transcribeAudio(audioPath, 'ja');
+      setTranscriptionProgress(100);
       setTranscription(segments);
-    } catch (error) {
+    } catch (error: any) {
       logger.error('文字起こしエラー:', error);
-      alert('文字起こしに失敗しました');
+      alert(`文字起こしに失敗しました: ${error.message}`);
     } finally {
       setIsTranscribing(false);
       setTranscriptionProgress(0);

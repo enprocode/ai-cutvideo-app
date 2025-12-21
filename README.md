@@ -14,6 +14,7 @@ Whisperによる文字起こしとGemini APIによるシーン検出を活用し
 ## 必要な環境
 
 - Node.js 18以上
+- Python 3.10以上（推奨: **Python 3.12**）
 - FFmpeg（システムにインストール済み）
 - Gemini APIキー
 
@@ -25,20 +26,58 @@ git clone <repository-url>
 cd ai-cutvideo-app
 ```
 
-2. 依存関係をインストール
+2. Node.js依存関係をインストール
 ```bash
 npm install
 ```
 
-3. 環境変数を設定
+3. Python依存関係をインストール
+
+**macOSの場合（Python 3.12推奨）**:
+```bash
+# 方法1: インストールスクリプトを使用（推奨、Python 3.12を使用）
+./install-python.sh
+
+# 方法2: 手動でインストール（Python 3.12を使用）
+pip3.12 install torch torchvision
+pip3.12 install -r requirements.txt
+
+# 方法3: その他のPythonバージョンを使用する場合
+pip3 install torch torchvision
+pip install -r requirements.txt
+```
+
+**Linux/Windowsの場合**:
+```bash
+# 方法1: インストールスクリプトを使用（CPU版）
+./install-python.sh cpu
+
+# 方法2: 手動でインストール（CPU版）
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+**注意**: 
+- インストールに時間がかかる場合があります（特に`torch`と`openai-whisper`）
+- GPU版が必要な場合は、[INSTALL_PYTHON.md](doc/INSTALL_PYTHON.md)を参照してください
+- 詳細は[INSTALL_PYTHON.md](doc/INSTALL_PYTHON.md)を参照してください
+
+4. 環境変数を設定（オプション）
 `.env`ファイルを作成し、以下を設定：
 ```
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 
-4. 開発モードで起動
+**注意**: Gemini APIキーはアプリ内の設定画面からも登録できます。
+
+5. 開発モードで起動
 ```bash
 npm run dev
+```
+
+Pythonサーバーは自動的に起動します。手動で起動する場合：
+```bash
+npm run dev:python
 ```
 
 ## ビルド
@@ -82,6 +121,11 @@ npm run build:all
 
 - **フレームワーク**: Electron 28.x
 - **フロントエンド**: React 18 + TypeScript + Vite
+- **バックエンド**: Python 3.8+ (FastAPI)
+  - **YouTube**: yt-dlp
+  - **文字起こし**: openai-whisper / faster-whisper
+  - **動画処理**: FFmpeg (Python経由)
+- **AI分析**: Google Gemini API
 - **文字起こし**: @xenova/transformers (Whisper)
 - **動画処理**: fluent-ffmpeg
 - **AI分析**: Google Gemini API

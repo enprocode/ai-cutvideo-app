@@ -31,10 +31,7 @@ import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import * as os from 'os';
 // @ts-ignore - electron-logの型定義が含まれていない場合がある
 import log from 'electron-log';
-import { processVideo } from '@/main/video-processor';
-import { extractAudio } from '@/main/audio-extractor';
-import { downloadYouTubeVideo, getYouTubeInfo } from '@/main/youtube-downloader';
-import { processTextOverlay } from '@/main/text-overlay-processor';
+import { startPythonServer, stopPythonServer, callPythonAPI, isServerReady } from '@/main/python-server';
 import { BatchExportManager } from '@/main/batch-export-manager';
 
 // electron-logの設定
@@ -276,19 +273,35 @@ app.on('will-quit', () => {
   log.info('アプリを終了します');
 });
 
-app.on('window-all-closed', () => {
+app.on('window-all-closed', async () => {
+  // Pythonサーバーを停止
+  await stopPythonServer();
+  
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('will-quit', async () => {
+  // Pythonサーバーを停止
+  await stopPythonServer();
 });
 
 // IPC handlers
 ipcMain.handle('process-video', async (_, inputPath: string, outputPath: string, startTime: number, endTime: number) => {
   log.info('動画処理を開始:', { inputPath, outputPath, startTime, endTime });
   try {
-    const result = await processVideo(inputPath, outputPath, startTime, endTime);
-    log.info('動画処理が完了しました:', result);
-    return result;
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const result = await callPythonAPI('/api/video/process', 'POST', {
+      input_path: inputPath,
+      output_path: outputPath,
+      start_time: startTime,
+      end_time: endTime
+    });
+    log.info('動画処理が完了しました:', result.path);
+    return result.path;
   } catch (error: any) {
     log.error('動画処理エラー:', error.message);
     throw error;
@@ -298,9 +311,15 @@ ipcMain.handle('process-video', async (_, inputPath: string, outputPath: string,
 ipcMain.handle('extract-audio', async (_, videoPath: string, audioPath: string) => {
   log.info('音声抽出を開始:', { videoPath, audioPath });
   try {
-    const result = await extractAudio(videoPath, audioPath);
-    log.info('音声抽出が完了しました:', result);
-    return result;
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const result = await callPythonAPI('/api/video/extract-audio', 'POST', {
+      video_path: videoPath,
+      audio_path: audioPath
+    });
+    log.info('音声抽出が完了しました:', result.path);
+    return result.path;
   } catch (error: any) {
     log.error('音声抽出エラー:', error.message);
     throw error;
@@ -314,12 +333,20 @@ ipcMain.handle('read-audio-file', async (_, audioPath: string) => {
   return audioData.buffer.slice(audioData.byteOffset, audioData.byteOffset + audioData.byteLength);
 });
 
-ipcMain.handle('download-youtube', async (_, url: string) => {
+ipcMain.handle('download-youtube', async (_, url: string, outputPath?: string) => {
   try {
-    const outputPath = path.join(os.tmpdir(), `youtube_${Date.now()}.mp4`);
-    const downloadedPath = await downloadYouTubeVideo(url, outputPath);
-    return downloadedPath;
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const finalOutputPath = outputPath || path.join(os.tmpdir(), `youtube_${Date.now()}.mp4`);
+    log.info('YouTube動画のダウンロードを開始:', { url, outputPath: finalOutputPath });
+    const result = await callPythonAPI('/api/youtube/download', 'POST', {
+      url,
+      output_path: finalOutputPath
+    });
+    return result.path;
   } catch (error: any) {
+    log.error('YouTube動画のダウンロードエラー:', error);
     throw new Error(`YouTube動画のダウンロードに失敗しました: ${error.message}`);
   }
 });
@@ -327,12 +354,14 @@ ipcMain.handle('download-youtube', async (_, url: string) => {
 ipcMain.handle('get-youtube-info', async (_, url: string) => {
   log.info('YouTube情報の取得を開始:', url);
   try {
-    const info = await getYouTubeInfo(url);
-    log.info('YouTube情報の取得が完了しました:', info.title);
-    return info;
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const result = await callPythonAPI('/api/youtube/info', 'POST', { url });
+    log.info('YouTube情報の取得が完了しました:', result.info.title);
+    return result.info;
   } catch (error: any) {
     log.error('YouTube情報の取得に失敗しました:', error);
-    // エラーの詳細をログに記録
     if (error.message) {
       log.error('エラーメッセージ:', error.message);
     }
@@ -357,8 +386,46 @@ ipcMain.handle('select-video-file', async () => {
   return null;
 });
 
+ipcMain.handle('select-save-path', async (_, defaultFilename: string) => {
+  log.info('保存先選択ダイアログを表示:', defaultFilename);
+  const result = await dialog.showSaveDialog(mainWindow!, {
+    title: '動画の保存先を選択',
+    defaultPath: defaultFilename,
+    filters: [
+      { name: '動画ファイル', extensions: ['mp4', 'webm', 'mkv'] },
+      { name: 'すべてのファイル', extensions: ['*'] }
+    ]
+  });
+  
+  if (!result.canceled && result.filePath) {
+    log.info('保存先が選択されました:', result.filePath);
+    return result.filePath;
+  }
+  log.info('保存先の選択がキャンセルされました');
+  return null;
+});
+
 ipcMain.handle('process-text-overlay', async (_, inputPath: string, outputPath: string, textOverlayConfig: any) => {
-  return await processTextOverlay(inputPath, outputPath, textOverlayConfig);
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const result = await callPythonAPI('/api/video/text-overlay', 'POST', {
+      input_path: inputPath,
+      output_path: outputPath,
+      text: textOverlayConfig.text,
+      start_time: textOverlayConfig.startTime,
+      end_time: textOverlayConfig.endTime,
+      font_size: textOverlayConfig.fontSize || 24,
+      font_color: textOverlayConfig.fontColor || 'white',
+      position: textOverlayConfig.position || 'bottom'
+    });
+    log.info('テキストオーバーレイが完了しました:', result.path);
+    return result.path;
+  } catch (error: any) {
+    log.error('テキストオーバーレイエラー:', error.message);
+    throw error;
+  }
 });
 
 ipcMain.handle('batch-export-add', async (_, tasks: any[]) => {

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
-import { processVideo } from '@/main/video-processor';
-import { processTextOverlay } from '@/main/text-overlay-processor';
+import { callPythonAPI, isServerReady } from '@/main/python-server';
+import log from 'electron-log';
 
 export interface BatchExportTask {
   id: string;
@@ -73,22 +73,49 @@ export class BatchExportManager extends EventEmitter {
   }
 
   private async processTask(task: BatchExportTask): Promise<void> {
-    // まず動画を切り抜き
-    let processedPath = await processVideo(
-      task.inputPath,
-      task.outputPath,
-      task.startTime,
-      task.endTime
-    );
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
 
-    // テキストオーバーレイがある場合は適用
+    // まず動画を切り抜き（Pythonバックエンド）
+    let processedPath: string;
+    try {
+      const result = await callPythonAPI('/api/video/process', 'POST', {
+        input_path: task.inputPath,
+        output_path: task.outputPath,
+        start_time: task.startTime,
+        end_time: task.endTime
+      });
+      processedPath = result.path;
+      log.info(`バッチ処理: 動画切り抜き完了 - ${processedPath}`);
+    } catch (error: any) {
+      log.error(`バッチ処理: 動画切り抜きエラー - ${error.message}`);
+      throw error;
+    }
+
+    // テキストオーバーレイがある場合は適用（Pythonバックエンド）
     if (task.textOverlayConfig) {
-      const finalOutputPath = task.outputPath.replace('.mp4', '_with_text.mp4');
-      await processTextOverlay(processedPath, finalOutputPath, task.textOverlayConfig);
-      // 元のファイルを削除して、テキスト付きファイルをリネーム
-      const fs = require('fs');
-      fs.unlinkSync(processedPath);
-      fs.renameSync(finalOutputPath, task.outputPath);
+      try {
+        const result = await callPythonAPI('/api/video/text-overlay', 'POST', {
+          input_path: processedPath,
+          output_path: task.outputPath,
+          text: task.textOverlayConfig.text,
+          start_time: task.textOverlayConfig.startTime,
+          end_time: task.textOverlayConfig.endTime,
+          font_size: task.textOverlayConfig.fontSize || 24,
+          font_color: task.textOverlayConfig.fontColor || 'white',
+          position: task.textOverlayConfig.position || 'bottom'
+        });
+        // テキストオーバーレイが適用されたファイルが最終出力
+        const fs = require('fs');
+        if (fs.existsSync(processedPath) && processedPath !== result.path) {
+          fs.unlinkSync(processedPath);
+        }
+        log.info(`バッチ処理: テキストオーバーレイ完了 - ${result.path}`);
+      } catch (error: any) {
+        log.error(`バッチ処理: テキストオーバーレイエラー - ${error.message}`);
+        throw error;
+      }
     }
   }
 

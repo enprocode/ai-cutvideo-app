@@ -18,12 +18,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('extract-audio', videoPath, audioPath),
   readAudioFile: (audioPath: string) =>
     ipcRenderer.invoke('read-audio-file', audioPath),
-  downloadYouTube: (url: string) =>
-    ipcRenderer.invoke('download-youtube', url),
+  transcribeAudio: (audioPath: string, language?: string) =>
+    ipcRenderer.invoke('transcribe-audio', audioPath, language),
+  downloadYouTube: (url: string, outputPath?: string) =>
+    ipcRenderer.invoke('download-youtube', url, outputPath),
   getYouTubeInfo: (url: string) =>
     ipcRenderer.invoke('get-youtube-info', url),
   selectVideoFile: () =>
     ipcRenderer.invoke('select-video-file'),
+  selectSavePath: (defaultFilename: string) =>
+    ipcRenderer.invoke('select-save-path', defaultFilename),
   processTextOverlay: (inputPath: string, outputPath: string, textOverlayConfig: any) =>
     ipcRenderer.invoke('process-text-overlay', inputPath, outputPath, textOverlayConfig),
   batchExportAdd: (tasks: any[]) =>
