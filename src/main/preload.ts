@@ -52,5 +52,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getTempPath: (filename: string) =>
     ipcRenderer.invoke('get-temp-path', filename),
+  analyzeWithGemini: (transcription: any[], apiKey: string, videoDescription?: string) =>
+    ipcRenderer.invoke('analyze-with-gemini', transcription, apiKey, videoDescription),
+  getGeminiRateLimitStats: () =>
+    ipcRenderer.invoke('get-gemini-rate-limit-stats'),
 });
 

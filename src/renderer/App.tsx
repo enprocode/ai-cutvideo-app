@@ -54,12 +54,18 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const handleVideoLoad = (path: string, isYouTube: boolean) => {
-    setVideoPath(path);
-    // ファイルパスをURLエンコードしてfile://プロトコルで使用
-    // macOS/Linuxではfile://の後に/が必要
-    const encodedPath = path.split('/').map(segment => encodeURIComponent(segment)).join('/');
-    setVideoUrl(`file:///${encodedPath}`);
+  const handleVideoLoad = (filePath: string, isYouTube: boolean) => {
+    setVideoPath(filePath);
+    // ファイルパスをfile://プロトコルで使用するために正規化
+    // Windowsのバックスラッシュをスラッシュに変換
+    let normalizedPath = filePath.replace(/\\/g, '/');
+    // 先頭のスラッシュを確保（macOS/Linuxの場合）
+    if (!normalizedPath.startsWith('/')) {
+      normalizedPath = '/' + normalizedPath;
+    }
+    // パス全体をエンコード（スラッシュはエンコードしない）
+    const encodedPath = normalizedPath.split('/').map(segment => encodeURIComponent(segment)).join('/');
+    setVideoUrl(`file://${encodedPath}`);
     setTranscription([]);
     setCuts([]);
   };

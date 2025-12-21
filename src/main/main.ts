@@ -309,6 +309,45 @@ ipcMain.handle('get-temp-path', async (_, filename: string) => {
   return path.join(os.tmpdir(), filename);
 });
 
+ipcMain.handle('analyze-with-gemini', async (_, transcription: any[], apiKey: string, videoDescription?: string) => {
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    log.info('Gemini分析を開始:', { segments: transcription.length });
+    const result = await callPythonAPI('/api/gemini/analyze', 'POST', {
+      transcription,
+      api_key: apiKey,
+      video_description: videoDescription
+    });
+    log.info('Gemini分析が完了しました:', { highlights: result.result?.highlights?.length || 0 });
+    return result.result;
+  } catch (error: any) {
+    log.error('Gemini分析エラー:', error);
+    throw new Error(`Gemini分析に失敗しました: ${error.message}`);
+  }
+});
+
+ipcMain.handle('get-gemini-rate-limit-stats', async () => {
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const result = await callPythonAPI('/api/gemini/rate-limit-stats', 'GET');
+    return result.stats;
+  } catch (error: any) {
+    log.error('Geminiレート制限統計取得エラー:', error);
+    // エラーが発生した場合はデフォルト値を返す
+    return {
+      requests_this_minute: 0,
+      requests_today: 0,
+      max_per_minute: 60,
+      max_per_day: 1500,
+      remaining_today: 1500
+    };
+  }
+});
+
 ipcMain.handle('process-video', async (_, inputPath: string, outputPath: string, startTime: number, endTime: number, exportSettings?: any) => {
   log.info('動画処理を開始:', { inputPath, outputPath, startTime, endTime, exportSettings });
   try {

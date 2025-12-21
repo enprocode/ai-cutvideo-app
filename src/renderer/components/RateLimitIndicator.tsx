@@ -7,9 +7,9 @@ export default function RateLimitIndicator() {
   const [isExpanded, setIsExpanded] = useState(false);
 
   useEffect(() => {
-    const updateStats = () => {
+    const updateStats = async () => {
       try {
-        const currentStats = getGeminiRateLimitStats();
+        const currentStats = await getGeminiRateLimitStats();
         setStats(currentStats);
       } catch (error) {
         logger.error('Failed to get rate limit stats:', error);

@@ -61,6 +61,11 @@ class TextOverlayRequest(BaseModel):
     font_color: str = "white"
     position: str = "bottom"
 
+class GeminiAnalyzeRequest(BaseModel):
+    transcription: List[dict]  # [{"start": float, "end": float, "text": str}, ...]
+    api_key: str
+    video_description: Optional[str] = None
+
 # ルート
 @app.get("/")
 async def root():
@@ -290,6 +295,37 @@ async def add_text_overlay(request: TextOverlayRequest):
         return {"status": "success", "path": result}
     except Exception as e:
         logger.error(f"テキストオーバーレイエラー: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Gemini API
+@app.post("/api/gemini/analyze")
+async def analyze_with_gemini(request: GeminiAnalyzeRequest):
+    """Gemini APIで動画の文字起こしデータを分析"""
+    try:
+        from gemini_service import analyze_video_with_gemini
+        logger.info(f"Gemini分析リクエスト: {len(request.transcription)}セグメント")
+        result = analyze_video_with_gemini(
+            request.transcription,
+            request.api_key,
+            request.video_description
+        )
+        logger.info(f"Gemini分析完了: {len(result.get('highlights', []))}ハイライト")
+        return {"status": "success", "result": result}
+    except ValueError as e:
+        logger.error(f"Gemini分析エラー: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Gemini分析エラー: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/gemini/rate-limit-stats")
+async def get_gemini_rate_limit_stats():
+    """Gemini APIのレート制限統計を取得"""
+    try:
+        from gemini_service import get_rate_limit_stats
+        return {"status": "success", "stats": get_rate_limit_stats()}
+    except Exception as e:
+        logger.error(f"レート制限統計取得エラー: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # WebSocket（進捗通知用）

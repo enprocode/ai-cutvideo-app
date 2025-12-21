@@ -21,6 +21,8 @@ ffmpeg-python>=0.2.0
 # 非同期処理
 aiofiles>=24.1.0
 websockets>=14.0
+# HTTPリクエスト
+requests>=2.31.0
 
 # NumPy 2.xの互換性問題を回避するため、NumPy 1.xを使用
 # torch/faster-whisperがNumPy 1.xでコンパイルされているため

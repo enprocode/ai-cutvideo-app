@@ -19,7 +19,7 @@ export default function AISceneDetector({ transcription, onCutAdd }: AISceneDete
 
     try {
       // レート制限を事前チェック
-      const stats = getGeminiRateLimitStats();
+      const stats = await getGeminiRateLimitStats();
       if (stats.requestsThisMinute >= stats.maxPerMinute) {
         throw new Error('1分あたりのリクエスト制限に達しています。しばらく待ってから再試行してください。');
       }
