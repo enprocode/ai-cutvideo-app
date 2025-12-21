@@ -25,6 +25,7 @@ export interface ElectronAPI {
   createProject: (projectName: string) => Promise<{ success: boolean; projectPath?: string; projectInfo?: any; message?: string }>;
   selectProject: () => Promise<{ success: boolean; projectPath?: string; projectInfo?: any; message?: string }>;
   getProjectFolders: (projectPath: string) => Promise<{ success: boolean; folders?: { videos: string; transcriptions: string; analysis: string; exports: string }; message?: string }>;
+  onTranscriptionProgress: (callback: (progress: any) => void) => void;
 }
 
 declare global {

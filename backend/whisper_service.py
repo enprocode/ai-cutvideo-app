@@ -45,13 +45,14 @@ def get_whisper_model():
     
     return _whisper_model
 
-async def transcribe(audio_path: str, language: str = "ja") -> List[Dict[str, Any]]:
+async def transcribe(audio_path: str, language: str = "ja", progress_queue: asyncio.Queue = None) -> List[Dict[str, Any]]:
     """
     音声ファイルを文字起こし
     
     Args:
         audio_path: 音声ファイルのパス
         language: 言語コード（デフォルト: "ja"）
+        progress_queue: 進捗情報を送信するキュー（オプション）
     
     Returns:
         タイムスタンプ付きセグメントのリスト
@@ -66,35 +67,109 @@ async def transcribe(audio_path: str, language: str = "ja") -> List[Dict[str, An
     loop = asyncio.get_event_loop()
     
     try:
+        # 音声ファイルの長さを取得（進捗計算用）
+        import subprocess
+        try:
+            result = subprocess.run(
+                ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', audio_path],
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            total_duration = float(result.stdout.strip()) if result.stdout.strip() else None
+        except:
+            total_duration = None
+        
         # faster-whisperのAPIを使用
         logger.info("文字起こしを実行しています（時間がかかる場合があります）...")
         
-        segments, info = await loop.run_in_executor(
-            None,
-            lambda: model.transcribe(
+        # 進捗送信関数
+        async def send_progress(percent: float, message: str):
+            if progress_queue:
+                try:
+                    await progress_queue.put({
+                        "status": "transcribing",
+                        "percent": percent,
+                        "percent_str": f"{int(percent)}%",
+                        "message": message
+                    })
+                except Exception as e:
+                    logger.error(f"進捗送信エラー: {e}")
+        
+        # モデル読み込み完了
+        await send_progress(10, "モデル読み込み完了")
+        
+        # 文字起こし実行（同期的に実行）
+        def transcribe_sync():
+            segments_generator, info = model.transcribe(
                 audio_path,
-                language=language,  # 言語を明示的に指定（自動検出の誤判定を避ける）
-                task="transcribe",  # 文字起こしタスク（translateではなく）
-                beam_size=5,  # ビームサーチのサイズ（デフォルト: 5）
-                vad_filter=True,  # 音声活動検出フィルタを有効化
+                language=language,
+                task="transcribe",
+                beam_size=5,
+                vad_filter=True,
             )
-        )
+            return list(segments_generator), info
+        
+        # 非同期で実行し、セグメントごとに進捗を報告
+        segments_list = []
+        info = None
+        
+        def process_segments():
+            nonlocal segments_list, info
+            segments_generator, info_result = model.transcribe(
+                audio_path,
+                language=language,
+                task="transcribe",
+                beam_size=5,
+                vad_filter=True,
+            )
+            info = info_result
+            
+            # セグメントをリストに変換（進捗計算のため）
+            segments_list = list(segments_generator)
+            return segments_list, info
+        
+        # 進捗をシミュレート（実際の進捗は取得できないため、時間ベースで推定）
+        await send_progress(20, "文字起こし処理中...")
+        
+        # 実際の文字起こしを実行
+        segments, info = await loop.run_in_executor(None, process_segments)
         
         # タイムスタンプ付きセグメントに変換
         result_segments = []
-        for segment in segments:
+        total_segments = len(segments)
+        
+        for idx, segment in enumerate(segments):
             result_segments.append({
                 "start": segment.start,
                 "end": segment.end,
                 "text": segment.text.strip()
             })
+            
+            # 進捗を報告（20%から90%まで）
+            if progress_queue and total_segments > 0:
+                progress_percent = 20 + (idx + 1) / total_segments * 70
+                await send_progress(progress_percent, f"セグメント処理中: {idx + 1}/{total_segments}")
+        
+        await send_progress(95, "文字起こしデータを整理中...")
         
         logger.info(f"文字起こしが完了しました: {len(result_segments)}セグメント")
         logger.info(f"検出された言語: {info.language} (確信度: {info.language_probability:.2f})")
+        
+        await send_progress(100, "文字起こし完了")
+        
         return result_segments
             
     except Exception as e:
         logger.error(f"文字起こしエラー: {e}")
+        if progress_queue:
+            try:
+                await progress_queue.put({
+                    "status": "error",
+                    "error": str(e)
+                })
+            except:
+                pass
         raise
 
 def set_model(model_name: str):

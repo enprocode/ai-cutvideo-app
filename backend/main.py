@@ -227,6 +227,97 @@ async def transcribe_audio(request: TranscribeRequest):
         logger.error(f"文字起こしエラー: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
+# 文字起こし（WebSocket経由で進捗通知）
+@app.websocket("/ws/transcribe")
+async def transcribe_audio_websocket(websocket: WebSocket):
+    """WebSocket経由で音声ファイルを文字起こし（進捗通知付き）"""
+    await websocket.accept()
+    try:
+        # リクエストデータを受信
+        data = await websocket.receive_json()
+        audio_path = data.get('audio_path')
+        language = data.get('language', 'ja')
+        
+        if not audio_path:
+            await websocket.send_json({"type": "error", "error": "audio_pathが必要です"})
+            await websocket.close()
+            return
+        
+        # 進捗データを保存するためのキュー
+        progress_queue = asyncio.Queue()
+        
+        # 文字起こしを別タスクで実行
+        from whisper_service import transcribe
+        
+        async def transcribe_task():
+            try:
+                result = await transcribe(audio_path, language, progress_queue)
+                await progress_queue.put({"status": "complete", "segments": result})
+            except Exception as e:
+                logger.error(f"文字起こしタスクエラー: {e}")
+                await progress_queue.put({"status": "error", "error": str(e)})
+        
+        # 文字起こしタスクを開始
+        transcribe_future = asyncio.create_task(transcribe_task())
+        
+        # 進捗を送信
+        result_segments = None
+        error_message = None
+        
+        while True:
+            try:
+                # タイムアウト付きでキューから取得
+                progress_data = await asyncio.wait_for(progress_queue.get(), timeout=0.1)
+                
+                if progress_data.get("status") == "complete":
+                    result_segments = progress_data.get("segments")
+                    await websocket.send_json({
+                        "type": "complete",
+                        "segments": result_segments
+                    })
+                    break
+                elif progress_data.get("status") == "error":
+                    error_message = progress_data.get("error")
+                    await websocket.send_json({
+                        "type": "error",
+                        "error": error_message
+                    })
+                    break
+                else:
+                    await websocket.send_json({
+                        "type": "progress",
+                        "data": progress_data
+                    })
+            except asyncio.TimeoutError:
+                # タスクが完了しているか確認
+                if transcribe_future.done():
+                    try:
+                        exception = transcribe_future.exception()
+                        if exception:
+                            error_message = str(exception)
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": error_message
+                            })
+                            break
+                    except:
+                        pass
+                    
+                    # タスクが完了したが、キューにメッセージがない場合は待機
+                    continue
+                    
+    except WebSocketDisconnect:
+        logger.info("文字起こしWebSocket接続が切断されました")
+    except Exception as e:
+        logger.error(f"文字起こしWebSocketエラー: {e}", exc_info=True)
+        try:
+            await websocket.send_json({
+                "type": "error",
+                "error": str(e)
+            })
+        except:
+            pass
+
 @app.get("/api/whisper/model-info")
 async def get_whisper_model_info():
     """Whisperモデル情報を取得"""

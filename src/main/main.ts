@@ -426,18 +426,64 @@ ipcMain.handle('transcribe-audio', async (_, audioPath: string, language?: strin
     if (!isServerReady()) {
       throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
     }
-    // タイムアウトを長めに設定（Whisperモデルの読み込みに時間がかかるため）
-    const result = await Promise.race([
-      callPythonAPI('/api/transcribe', 'POST', {
-        audio_path: audioPath,
-        language: language || 'ja'
-      }),
-      new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('文字起こしがタイムアウトしました（30分）')), 30 * 60 * 1000)
-      )
-    ]) as any;
-    log.info('文字起こしが完了しました:', { segments: result.segments?.length || 0 });
-    return result.segments || [];
+    
+    // WebSocket経由で文字起こし（進捗通知付き）
+    return new Promise((resolve, reject) => {
+      const WebSocket = require('ws');
+      const ws = new WebSocket(`ws://127.0.0.1:8000/ws/transcribe`);
+      
+      ws.on('open', () => {
+        log.info('文字起こしWebSocket接続が確立されました');
+        ws.send(JSON.stringify({
+          audio_path: audioPath,
+          language: language || 'ja'
+        }));
+      });
+      
+      ws.on('message', (data: Buffer) => {
+        try {
+          const message = JSON.parse(data.toString());
+          
+          if (message.type === 'progress') {
+            // 進捗情報をフロントエンドに送信
+            const progress = message.data;
+            if (mainWindow) {
+              mainWindow.webContents.send('transcription-progress', {
+                percent: progress.percent || 0,
+                percentStr: progress.percent_str || '0%',
+                message: progress.message || '文字起こし中...',
+                status: progress.status
+              });
+            }
+          } else if (message.type === 'complete') {
+            if (message.segments) {
+              log.info('文字起こしが完了しました:', { segments: message.segments.length });
+              ws.close();
+              resolve(message.segments);
+            } else {
+              log.error('文字起こし完了しましたが、セグメントが取得できませんでした');
+              ws.close();
+              reject(new Error('文字起こし完了しましたが、セグメントが取得できませんでした'));
+            }
+          } else if (message.type === 'error') {
+            log.error('文字起こしエラー:', message.error);
+            ws.close();
+            reject(new Error(message.error));
+          }
+        } catch (error: any) {
+          log.error('WebSocketメッセージの解析エラー:', error);
+        }
+      });
+      
+      ws.on('error', (error: Error) => {
+        log.error('WebSocketエラー:', error);
+        reject(new Error(`WebSocket接続エラー: ${error.message}`));
+      });
+      
+      ws.on('close', () => {
+        log.info('文字起こしWebSocket接続が閉じられました');
+      });
+    });
   } catch (error: any) {
     log.error('文字起こしエラー:', error.message);
     // Pythonサーバーがクラッシュした可能性がある場合は、再起動を試みる

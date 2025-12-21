@@ -25,6 +25,7 @@ function App() {
   const [cuts, setCuts] = useState<VideoCut[]>([]);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
+  const [transcriptionStatus, setTranscriptionStatus] = useState<string>('文字起こし中...');
   const [isLoading, setIsLoading] = useState(false);
 
   // 初回起動時のログ
@@ -93,19 +94,30 @@ function App() {
 
     setIsTranscribing(true);
     setTranscriptionProgress(0);
+    setTranscriptionStatus('準備中...');
+    
+    // 進捗リスナーを設定
+    const progressHandler = (progress: any) => {
+      setTranscriptionProgress(progress.percent || 0);
+      if (progress.message) {
+        setTranscriptionStatus(progress.message);
+      }
+      logger.info('[App] 文字起こし進捗:', progress);
+    };
+    
+    (window as any).electronAPI.onTranscriptionProgress(progressHandler);
     
     try {
       // 一時的な音声ファイルパス（IPC経由で取得）
       const audioPath = await (window as any).electronAPI.getTempPath(`audio_${Date.now()}.wav`);
       
       // 音声を抽出（Electron API経由）
-      setTranscriptionProgress(10);
+      setTranscriptionProgress(5);
       await (window as any).electronAPI.extractAudio(videoPath, audioPath);
-      setTranscriptionProgress(30);
+      setTranscriptionProgress(10);
 
-      // Pythonバックエンドで文字起こし
+      // Pythonバックエンドで文字起こし（進捗通知付き）
       logger.info('[App] Pythonバックエンドで文字起こしを実行します');
-      setTranscriptionProgress(50);
       const segments = await (window as any).electronAPI.transcribeAudio(audioPath, 'ja');
       setTranscriptionProgress(100);
       setTranscription(segments);
@@ -229,7 +241,7 @@ function App() {
           </div>
 
           {isTranscribing && (
-            <ProgressIndicator progress={transcriptionProgress} message="文字起こし中..." />
+            <ProgressIndicator progress={transcriptionProgress} message={transcriptionStatus} />
           )}
 
           {transcription.length > 0 && (

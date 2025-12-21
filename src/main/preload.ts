@@ -66,5 +66,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('select-project'),
   getProjectFolders: (projectPath: string) =>
     ipcRenderer.invoke('get-project-folders', projectPath),
+  onTranscriptionProgress: (callback: (progress: any) => void) => {
+    ipcRenderer.on('transcription-progress', (_, progress) => callback(progress));
+  },
 });
 
