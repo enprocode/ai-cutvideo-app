@@ -61,31 +61,41 @@ class RateLimiter:
         """
         now = datetime.now()
         
-        # 1分のウィンドウをリセット（RPM用）
-        if (now - self.last_minute_reset).total_seconds() > 60:
-            cutoff = now - timedelta(seconds=60)
-            while self.minute_window and self.minute_window[0] < cutoff:
-                self.minute_window.popleft()
-            # TPM用のウィンドウもリセット
-            while self.token_window and self.token_window[0][0] < cutoff:
-                self.token_window.popleft()
-            self.last_minute_reset = now
+        # 1分のウィンドウから古いエントリを削除（RPM用）
+        # 60秒より古いリクエストを削除
+        cutoff = now - timedelta(seconds=60)
+        while self.minute_window and self.minute_window[0] < cutoff:
+            self.minute_window.popleft()
         
-        # 1日のウィンドウをリセット（RPD用）
-        if (now - self.last_day_reset).total_seconds() > 86400:
-            self.day_window.clear()
-            self.last_day_reset = now
+        # TPM用のウィンドウからも古いエントリを削除
+        while self.token_window and self.token_window[0][0] < cutoff:
+            self.token_window.popleft()
+        
+        # 1日のウィンドウから古いエントリを削除（RPD用）
+        day_cutoff = now - timedelta(days=1)
+        while self.day_window and self.day_window[0] < day_cutoff:
+            self.day_window.popleft()
         
         # RPM制限チェック（1分あたりのリクエスト数）
-        if len(self.minute_window) >= self.MAX_RPM:
-            oldest_request = self.minute_window[0]
-            wait_seconds = 60 - (now - oldest_request).total_seconds()
-            return {
-                "allowed": False,
-                "reason": f"1分あたりのリクエスト制限に達しました（{self.MAX_RPM}リクエスト/分）。{int(wait_seconds)}秒後に再試行してください。",
-                "wait_time": wait_seconds,
-                "limit_type": "RPM"
-            }
+        # 現在のウィンドウ内のリクエスト数をチェック
+        current_rpm = len(self.minute_window)
+        if current_rpm >= self.MAX_RPM:
+            # 最も古いリクエストが60秒以内であれば、待機時間を計算
+            if self.minute_window:
+                oldest_request = self.minute_window[0]
+                wait_seconds = max(0, 60 - (now - oldest_request).total_seconds())
+                return {
+                    "allowed": False,
+                    "reason": f"1分あたりのリクエスト制限に達しました（{self.MAX_RPM}リクエスト/分）。{int(wait_seconds)}秒後に再試行してください。",
+                    "wait_time": wait_seconds,
+                    "limit_type": "RPM"
+                }
+            else:
+                return {
+                    "allowed": False,
+                    "reason": f"1分あたりのリクエスト制限に達しました（{self.MAX_RPM}リクエスト/分）。",
+                    "limit_type": "RPM"
+                }
         
         # TPM制限チェック（1分あたりのトークン数）
         current_tpm = sum(tokens for _, tokens in self.token_window)
@@ -129,6 +139,20 @@ class RateLimiter:
     
     def get_stats(self) -> Dict[str, Any]:
         """統計情報を取得"""
+        now = datetime.now()
+        
+        # 古いエントリを削除してから統計を取得
+        cutoff = now - timedelta(seconds=60)
+        while self.minute_window and self.minute_window[0] < cutoff:
+            self.minute_window.popleft()
+        
+        while self.token_window and self.token_window[0][0] < cutoff:
+            self.token_window.popleft()
+        
+        day_cutoff = now - timedelta(days=1)
+        while self.day_window and self.day_window[0] < day_cutoff:
+            self.day_window.popleft()
+        
         current_tpm = sum(tokens for _, tokens in self.token_window)
         return {
             "requests_this_minute": len(self.minute_window),

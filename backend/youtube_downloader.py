@@ -12,7 +12,7 @@ import json
 import threading
 import time
 import re
-import requests
+import requests  # type: ignore
 
 logger = logging.getLogger(__name__)
 
