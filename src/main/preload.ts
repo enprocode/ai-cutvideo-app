@@ -89,5 +89,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('clipsai-find-clips', videoPath, minDuration, maxDuration),
   batchCreateClipsWithClipsAI: (videoPath: string, clips: any[], outputDir: string, aspectRatio?: number[], filenameTemplate?: string) =>
     ipcRenderer.invoke('clipsai-batch-create-clips', videoPath, clips, outputDir, aspectRatio, filenameTemplate),
+  toggleFullscreen: () => ipcRenderer.invoke('toggle-fullscreen'),
+  setFullscreen: (fullscreen: boolean) => ipcRenderer.invoke('set-fullscreen', fullscreen),
+  isFullscreen: () => ipcRenderer.invoke('is-fullscreen'),
 });
 

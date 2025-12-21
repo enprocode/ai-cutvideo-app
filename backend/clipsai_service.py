@@ -9,6 +9,7 @@ import asyncio
 from enum import Enum
 import multiprocessing
 import gc
+import threading
 try:
     from moviepy import VideoFileClip  # type: ignore (moviepy 2.x)
 except ImportError:
@@ -122,12 +123,76 @@ class ClipsAIService:
                 error_msg += "\n" + "\n".join(deps["errors"])
             raise ImportError(error_msg)
         
-        try:
-            self.transcriber = Transcriber()
-            # ClipFinderはfind_clipsメソッド内でmin/max_durationを指定して初期化する
-        except Exception as e:
-            logger.error(f"ClipsAIServiceの初期化エラー: {e}", exc_info=True)
-            raise RuntimeError(f"Clips AIの初期化に失敗しました: {e}")
+        # Transcriberは遅延読み込み（使用時に初期化）でメモリ問題を回避
+        self._transcriber = None
+        # ClipFinderはfind_clipsメソッド内でmin/max_durationを指定して初期化する
+    
+    def _get_transcriber(self):
+        """Transcriberを取得（遅延読み込み、安全な初期化）"""
+        if self._transcriber is None:
+            try:
+                logger.info("Clips AI Transcriberを初期化中...")
+                
+                # 環境変数を設定してクラッシュを回避しつつパフォーマンスを最適化
+                import os
+                # speechbrainのクォーク設定（SB_DISABLE_QUIRKSは無効化するクォーク名のカンマ区切りリスト）
+                # セグメンテーションフォルト対策として、jit_profilingを無効化
+                if 'SB_DISABLE_QUIRKS' not in os.environ:
+                    os.environ['SB_DISABLE_QUIRKS'] = 'disable_jit_profiling'
+                # PyTorchのマルチスレッドを最適化（CPUコア数の半分、最小1、最大4）
+                cpu_count = multiprocessing.cpu_count()
+                optimal_threads = max(1, min(cpu_count // 2, 4))
+                os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
+                os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
+                logger.info(f"スレッド数を設定: OMP_NUM_THREADS={optimal_threads}, MKL_NUM_THREADS={optimal_threads}")
+                
+                # メモリをクリーンアップしてから初期化
+                gc.collect()
+                
+                # タイムアウト付きで初期化を試行
+                import signal
+                import threading
+                
+                transcriber_result = [None]
+                transcriber_error = [None]
+                
+                def init_transcriber():
+                    try:
+                        transcriber_result[0] = Transcriber()
+                    except Exception as e:
+                        transcriber_error[0] = e
+                
+                # 別スレッドで初期化（メインスレッドを保護）
+                init_thread = threading.Thread(target=init_transcriber, daemon=True)
+                init_thread.start()
+                init_thread.join(timeout=30)  # 30秒のタイムアウト
+                
+                if init_thread.is_alive():
+                    logger.error("Transcriberの初期化がタイムアウトしました")
+                    gc.collect()
+                    raise RuntimeError("Clips AI Transcriberの初期化がタイムアウトしました（30秒以内に完了しませんでした）")
+                
+                if transcriber_error[0]:
+                    raise transcriber_error[0]
+                
+                if transcriber_result[0] is None:
+                    raise RuntimeError("Transcriberの初期化に失敗しました（結果がNone）")
+                
+                self._transcriber = transcriber_result[0]
+                logger.info("Clips AI Transcriberの初期化が完了しました")
+                
+            except MemoryError as e:
+                logger.error(f"メモリ不足によりTranscriberの初期化に失敗: {e}", exc_info=True)
+                gc.collect()
+                raise RuntimeError(f"メモリ不足によりClips AI Transcriberの初期化に失敗しました: {e}")
+            except RuntimeError as e:
+                # 既にRuntimeErrorの場合はそのまま再発生
+                raise
+            except Exception as e:
+                logger.error(f"Transcriberの初期化エラー: {e}", exc_info=True)
+                gc.collect()
+                raise RuntimeError(f"Clips AI Transcriberの初期化に失敗しました: {e}")
+        return self._transcriber
     
     async def find_clips(
         self,
@@ -172,13 +237,53 @@ class ClipsAIService:
         if progress_callback:
             await progress_callback({"percent": 10, "message": "文字起こしを実行中..."})
         
+        transcription = None
         try:
-            transcription = await loop.run_in_executor(
-                None,
-                lambda: self.transcriber.transcribe(audio_file_path=video_path)
+            # Transcriberを取得（遅延読み込み）
+            transcriber = self._get_transcriber()
+            
+            # 文字起こしを実行（明示的な関数として定義してメモリ管理を改善）
+            def transcribe_video():
+                try:
+                    # 環境変数を設定（セグメンテーションフォルト対策、パフォーマンス最適化）
+                    import os
+                    cpu_count = multiprocessing.cpu_count()
+                    optimal_threads = max(1, min(cpu_count // 2, 4))
+                    os.environ.setdefault('OMP_NUM_THREADS', str(optimal_threads))
+                    os.environ.setdefault('MKL_NUM_THREADS', str(optimal_threads))
+                    
+                    return transcriber.transcribe(audio_file_path=video_path)
+                except Exception as e:
+                    logger.error(f"文字起こし実行エラー: {e}", exc_info=True)
+                    raise
+            
+            # タイムアウト付きで実行（デフォルト: 10分）
+            transcription = await asyncio.wait_for(
+                loop.run_in_executor(None, transcribe_video),
+                timeout=600.0  # 10分のタイムアウト
+            )
+            
+        except asyncio.TimeoutError:
+            logger.error("文字起こしがタイムアウトしました（10分以内に完了しませんでした）")
+            gc.collect()
+            raise ClipsAIError(
+                ClipsAIErrorType.TRANSCRIPTION_ERROR,
+                "文字起こしがタイムアウトしました。動画が大きすぎる可能性があります。",
+                {"video_path": video_path}
+            )
+        except MemoryError as e:
+            logger.error(f"メモリ不足エラー: {e}", exc_info=True)
+            # メモリをクリーンアップ
+            gc.collect()
+            raise ClipsAIError(
+                ClipsAIErrorType.TRANSCRIPTION_ERROR,
+                f"メモリ不足により文字起こしに失敗しました。動画が大きすぎる可能性があります。",
+                {"video_path": video_path, "original_error": str(e)}
             )
         except Exception as e:
             logger.error(f"文字起こしエラー: {e}", exc_info=True)
+            # メモリをクリーンアップ
+            gc.collect()
             raise ClipsAIError(
                 ClipsAIErrorType.TRANSCRIPTION_ERROR,
                 f"文字起こしに失敗しました: {str(e)}",
@@ -280,6 +385,9 @@ class ClipsAIService:
         if progress_callback:
             await progress_callback({"percent": 100, "message": f"完了: {len(clip_list)}クリップを検出しました"})
         
+        # メモリをクリーンアップ（セグメンテーションフォルト対策）
+        gc.collect()
+        
         return {
             "clips": clip_list,
             "transcription": transcription_segments
@@ -358,11 +466,12 @@ class ClipsAIService:
                     output_path,
                     codec='libx264',
                     audio_codec='aac',
-                    preset='medium',
+                    preset='fast',  # エンコード速度を優先（mediumより高速）
                     bitrate=None,  # CRFを使用
                     audio_bitrate='128k',
                     fps=video.fps,
-                    logger=None  # ログを抑制
+                    logger=None,  # ログを抑制
+                    threads=multiprocessing.cpu_count()  # マルチスレッドでエンコード
                 )
             except Exception as e:
                 logger.error(f"動画処理エラー: {e}", exc_info=True)
@@ -451,10 +560,16 @@ class ClipsAIService:
                 "current": ""
             })
         
-        # 並列処理数の決定（CPUコア数に応じて調整、最大4つまで）
-        # MoviePyはメモリを多く使用するため、CPUコア数より少なめに設定
+        # 並列処理数の決定（CPUコア数に応じて最適化）
+        # MoviePyはメモリを多く使用するため、CPUコア数に応じて調整
         cpu_count = multiprocessing.cpu_count()
-        max_workers = min(max(1, cpu_count - 1), 4)  # CPUコア数-1、最大4つ
+        # CPUコア数が多い場合はより多くの並列処理を許可（最大8つ）
+        if cpu_count >= 8:
+            max_workers = min(cpu_count // 2, 8)
+        elif cpu_count >= 4:
+            max_workers = min(cpu_count - 1, 6)
+        else:
+            max_workers = max(1, cpu_count - 1)
         logger.info(f"並列処理数: {max_workers} (CPUコア数: {cpu_count})")
         
         # 各クリップを並列処理
@@ -502,7 +617,9 @@ class ClipsAIService:
                     logger.info(f"クリップ {clip_id}/{len(clips)} 作成完了: {result_path}")
                     
                     # 定期的にガベージコレクションを実行（メモリ使用量を抑制）
-                    if completed_count % 5 == 0:
+                    # 並列処理数が多い場合は頻度を下げる（パフォーマンス向上）
+                    gc_interval = max(3, 10 // max_workers)
+                    if completed_count % gc_interval == 0:
                         gc.collect()
                     
                     # 進捗通知（完了）

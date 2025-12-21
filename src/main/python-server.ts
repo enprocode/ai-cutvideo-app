@@ -132,12 +132,19 @@ export async function startPythonServer(): Promise<void> {
         return;
       }
       
-      // INFOレベルのログは標準出力として扱う
-      if (message.includes('[INFO]')) {
+      // ログレベルを判定（INFO, WARNING, ERROR, DEBUGなど）
+      if (message.includes('[INFO]') || message.includes('INFO:')) {
+        // INFOレベルのログは標準出力として扱う
         log.info(`[Python Server] ${message}`);
-      } else {
+      } else if (message.includes('[WARNING]') || message.includes('WARNING:') || message.includes('[WARN]')) {
+        // WARNINGレベルのログ
+        log.warn(`[Python Server] ${message}`);
+      } else if (message.includes('[ERROR]') || message.includes('ERROR:') || message.includes('Traceback') || message.includes('Exception')) {
         // エラーレベルのログ
         log.error(`[Python Server Error] ${message}`);
+      } else {
+        // その他のメッセージはINFOとして扱う（デフォルト）
+        log.info(`[Python Server] ${message}`);
       }
     }
   });

@@ -37,6 +37,9 @@ export interface ElectronAPI {
     transcription: Array<{ text: string; start: number; end: number }>;
   }>;
   batchCreateClipsWithClipsAI: (videoPath: string, clips: any[], outputDir: string, aspectRatio?: number[], filenameTemplate?: string) => Promise<string[]>;
+  toggleFullscreen: () => Promise<boolean>;
+  setFullscreen: (fullscreen: boolean) => Promise<boolean>;
+  isFullscreen: () => Promise<boolean>;
 }
 
 declare global {

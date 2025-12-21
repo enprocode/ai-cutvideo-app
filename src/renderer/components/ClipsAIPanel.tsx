@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { logger } from '@/renderer/utils/logger';
 import { sanitizeFilename } from '@/renderer/utils/filename';
 
@@ -97,23 +97,27 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
     }
   };
 
-  const handleToggleClip = (clipId: number) => {
-    const newSelected = new Set(selectedClips);
-    if (newSelected.has(clipId)) {
-      newSelected.delete(clipId);
-    } else {
-      newSelected.add(clipId);
-    }
-    setSelectedClips(newSelected);
-  };
+  const handleToggleClip = useCallback((clipId: number) => {
+    setSelectedClips(prev => {
+      const newSelected = new Set(prev);
+      if (newSelected.has(clipId)) {
+        newSelected.delete(clipId);
+      } else {
+        newSelected.add(clipId);
+      }
+      return newSelected;
+    });
+  }, []);
 
-  const handleSelectAll = () => {
-    if (selectedClips.size === clips.length) {
-      setSelectedClips(new Set());
-    } else {
-      setSelectedClips(new Set(clips.map(clip => clip.id)));
-    }
-  };
+  const handleSelectAll = useCallback(() => {
+    setSelectedClips(prev => {
+      if (prev.size === clips.length) {
+        return new Set();
+      } else {
+        return new Set(clips.map(clip => clip.id));
+      }
+    });
+  }, [clips]);
 
   const handleBatchExport = async () => {
     if (selectedClips.size === 0) {
@@ -150,7 +154,7 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
     electronAPI.onClipsAIBatchProgress(progressHandler);
 
     try {
-      // 選択されたクリップを取得
+      // 選択されたクリップを取得（メモ化されたリストを使用）
       const clipsToExport = clips.filter(clip => selectedClips.has(clip.id));
       
       // 出力ディレクトリを決定
@@ -184,11 +188,16 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
     }
   };
 
-  const formatTime = (seconds: number) => {
+  const formatTime = useCallback((seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
+  }, []);
+
+  // 選択されたクリップのリストをメモ化
+  const selectedClipsList = useMemo(() => {
+    return clips.filter(clip => selectedClips.has(clip.id));
+  }, [clips, selectedClips]);
 
   return (
     <div className="clipsai-panel" style={{ padding: '1rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', marginBottom: '1rem' }}>
@@ -258,7 +267,6 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
                 width: `${detectionProgress.percent}%`,
                 height: '100%',
                 backgroundColor: 'var(--accent)',
-                transition: 'width 0.3s ease',
                 borderRadius: '4px'
               }} />
             </div>
@@ -367,7 +375,6 @@ export default function ClipsAIPanel({ videoPath, projectFolders, onClipsDetecte
                     width: `${exportProgress.total > 0 ? (exportProgress.completed / exportProgress.total) * 100 : 0}%`,
                     height: '100%',
                     backgroundColor: 'var(--accent)',
-                    transition: 'width 0.3s ease',
                     borderRadius: '4px'
                   }} />
                 </div>

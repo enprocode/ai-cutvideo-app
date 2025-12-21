@@ -26,8 +26,36 @@ sudo apt-get install libmagic1
 
 ### 2. whisperxのインストール
 
+**重要**: `whisperx 3.7.4`は`torch~=2.8.0`を要求しますが、`torch 2.8.0`はまだリリースされていません。また、Python 3.13では`torch`が利用できない場合があります。
+
+#### Python 3.12を使用する場合（推奨）
+
 ```bash
 source venv/bin/activate  # 仮想環境をアクティベート
+pip install git+https://github.com/m-bain/whisperx.git
+```
+
+#### Python 3.13を使用する場合
+
+Python 3.13では`torch`が利用できないため、以下のいずれかの方法を使用してください：
+
+**方法1: 依存関係を無視してインストール（推奨）**
+
+```bash
+source venv/bin/activate  # 仮想環境をアクティベート
+# whisperxを--no-depsでインストール（依存関係チェックをスキップ）
+pip install git+https://github.com/m-bain/whisperx.git --no-deps
+# 必要な依存関係を手動でインストール
+pip install torch torchaudio transformers
+```
+
+**方法2: Python 3.12の仮想環境を使用**
+
+```bash
+# Python 3.12で新しい仮想環境を作成
+python3.12 -m venv venv312
+source venv312/bin/activate
+pip install -r requirements.txt
 pip install git+https://github.com/m-bain/whisperx.git
 ```
 

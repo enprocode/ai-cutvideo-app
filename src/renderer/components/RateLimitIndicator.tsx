@@ -35,7 +35,8 @@ export default function RateLimitIndicator() {
     };
 
     updateStats();
-    const interval = setInterval(updateStats, 5000); // 5秒ごとに更新（1秒は短すぎる）
+    // 1時間（3600000ミリ秒）ごとに更新
+    const interval = setInterval(updateStats, 60 * 60 * 1000);
 
     return () => clearInterval(interval);
   }, []);
@@ -87,7 +88,7 @@ export default function RateLimitIndicator() {
             fill="none" 
             stroke="currentColor" 
             strokeWidth="2"
-            style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s' }}
+            style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
           >
             <path d="M6 9l6 6 6-6"/>
           </svg>

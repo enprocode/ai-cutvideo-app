@@ -61,7 +61,7 @@ async def cut_video(
         '-t', str(duration),
         # ビデオコーデック: H.264 (libx264) - HTML5互換性のため
         '-c:v', 'libx264',
-        '-preset', 'medium',  # エンコード速度と品質のバランス
+        '-preset', 'fast',  # エンコード速度を優先（mediumより高速、品質はほぼ同等）
         '-crf', '23',  # 品質設定（18-28、低いほど高品質）
         # 音声コーデック: AAC - HTML5互換性のため
         '-c:a', 'aac',

@@ -11,10 +11,18 @@ from datetime import datetime, timedelta
 from collections import deque
 
 try:
-    import google.generativeai as genai
+    # google.genaiパッケージを使用（google.generativeaiの後継）
+    import google.genai as genai
 except ImportError:
-    genai = None
-    logging.warning("google-generativeaiパッケージが見つかりません。REST APIを使用します。")
+    # フォールバック: 旧パッケージ（google.generativeai）を試す
+    try:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=FutureWarning, message=".*google.generativeai.*")
+            import google.generativeai as genai
+    except ImportError:
+        genai = None
+        logging.warning("google-genaiパッケージが見つかりません。REST APIを使用します。")
 
 logger = logging.getLogger(__name__)
 
@@ -264,23 +272,42 @@ def analyze_chunk(
 必ず有効なJSON形式で返してください。
 """
     
-    # google-generativeaiパッケージが利用可能な場合
+    # google.genaiパッケージが利用可能な場合
     if genai is not None:
         try:
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel('gemini-2.5-flash')
-            
-            response = model.generate_content(
-                prompt,
-                generation_config={
-                    "temperature": 0.7,
-                    "top_k": 40,
-                    "top_p": 0.95,
-                    "max_output_tokens": 2048,
-                }
-            )
-            
-            text = response.text
+            # google.genaiとgoogle.generativeaiの両方に対応
+            # google.genaiの場合: genai.Client(api_key=api_key)
+            # google.generativeaiの場合: genai.configure(api_key=api_key)
+            if hasattr(genai, 'Client'):
+                # google.genaiの新しいAPI
+                client = genai.Client(api_key=api_key)
+                model = client.models.generate_content(
+                    model='gemini-2.5-flash',
+                    contents=prompt,
+                    config={
+                        "temperature": 0.7,
+                        "top_k": 40,
+                        "top_p": 0.95,
+                        "max_output_tokens": 2048,
+                    }
+                )
+                text = model.text
+            else:
+                # google.generativeaiの旧API（フォールバック）
+                genai.configure(api_key=api_key)
+                model = genai.GenerativeModel('gemini-2.5-flash')
+                
+                response = model.generate_content(
+                    prompt,
+                    generation_config={
+                        "temperature": 0.7,
+                        "top_k": 40,
+                        "top_p": 0.95,
+                        "max_output_tokens": 2048,
+                    }
+                )
+                
+                text = response.text
             
             # リクエストを記録（使用トークン数を概算）
             # 入力トークン数 + 出力トークン数の概算
@@ -445,23 +472,40 @@ def summarize_subtitle(
 """
     
     try:
-        # google-generativeaiパッケージが利用可能な場合
+        # google.genaiパッケージが利用可能な場合
         if genai is not None:
             try:
-                genai.configure(api_key=api_key)
-                model = genai.GenerativeModel('gemini-2.5-flash')
-                
-                response = model.generate_content(
-                    prompt,
-                    generation_config={
-                        "temperature": 0.3,  # 要約なので低めの温度
-                        "top_k": 40,
-                        "top_p": 0.95,
-                        "max_output_tokens": 256,
-                    }
-                )
-                
-                summarized_text = response.text.strip()
+                # google.genaiとgoogle.generativeaiの両方に対応
+                if hasattr(genai, 'Client'):
+                    # google.genaiの新しいAPI
+                    client = genai.Client(api_key=api_key)
+                    model = client.models.generate_content(
+                        model='gemini-2.5-flash',
+                        contents=prompt,
+                        config={
+                            "temperature": 0.3,  # 要約なので低めの温度
+                            "top_k": 40,
+                            "top_p": 0.95,
+                            "max_output_tokens": 256,
+                        }
+                    )
+                    summarized_text = model.text.strip()
+                else:
+                    # google.generativeaiの旧API（フォールバック）
+                    genai.configure(api_key=api_key)
+                    model = genai.GenerativeModel('gemini-2.5-flash')
+                    
+                    response = model.generate_content(
+                        prompt,
+                        generation_config={
+                            "temperature": 0.3,  # 要約なので低めの温度
+                            "top_k": 40,
+                            "top_p": 0.95,
+                            "max_output_tokens": 256,
+                        }
+                    )
+                    
+                    summarized_text = response.text.strip()
                 
                 # リクエストを記録
                 input_tokens = len(prompt) / 4
@@ -597,23 +641,40 @@ def split_subtitle_text(
 """
     
     try:
-        # google-generativeaiパッケージが利用可能な場合
+        # google.genaiパッケージが利用可能な場合
         if genai is not None:
             try:
-                genai.configure(api_key=api_key)
-                model = genai.GenerativeModel('gemini-2.5-flash')
-                
-                response = model.generate_content(
-                    prompt,
-                    generation_config={
-                        "temperature": 0.3,  # 一貫性を保つため低めの温度
-                        "top_k": 40,
-                        "top_p": 0.95,
-                        "max_output_tokens": 1024,
-                    }
-                )
-                
-                result_text = response.text.strip()
+                # google.genaiとgoogle.generativeaiの両方に対応
+                if hasattr(genai, 'Client'):
+                    # google.genaiの新しいAPI
+                    client = genai.Client(api_key=api_key)
+                    model = client.models.generate_content(
+                        model='gemini-2.5-flash',
+                        contents=prompt,
+                        config={
+                            "temperature": 0.3,  # 一貫性を保つため低めの温度
+                            "top_k": 40,
+                            "top_p": 0.95,
+                            "max_output_tokens": 1024,
+                        }
+                    )
+                    result_text = model.text.strip()
+                else:
+                    # google.generativeaiの旧API（フォールバック）
+                    genai.configure(api_key=api_key)
+                    model = genai.GenerativeModel('gemini-2.5-flash')
+                    
+                    response = model.generate_content(
+                        prompt,
+                        generation_config={
+                            "temperature": 0.3,  # 一貫性を保つため低めの温度
+                            "top_k": 40,
+                            "top_p": 0.95,
+                            "max_output_tokens": 1024,
+                        }
+                    )
+                    
+                    result_text = response.text.strip()
                 
                 # リクエストを記録
                 input_tokens = len(prompt) / 4

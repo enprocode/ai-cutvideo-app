@@ -55,10 +55,13 @@ function createWindow() {
   log.info('ウィンドウを作成しています...');
   
   // ラップトップの一般的な画面サイズに合わせて設定
+  // 全画面表示オプションを追加（デフォルトはfalse、ユーザーが切り替え可能）
   mainWindow = new BrowserWindow({
     width: 1366,
     height: 768,
     show: false, // 最初は非表示にして、読み込み完了後に表示
+    fullscreen: false, // 全画面表示（デフォルトはfalse）
+    fullscreenable: true, // 全画面表示を許可
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -933,6 +936,31 @@ ipcMain.handle('batch-export-stop', async () => {
 
 ipcMain.handle('batch-export-get-status', async () => {
   return batchExportManager.getStatus();
+});
+
+// 全画面表示の制御
+ipcMain.handle('toggle-fullscreen', async () => {
+  if (mainWindow) {
+    const isFullscreen = mainWindow.isFullScreen();
+    mainWindow.setFullScreen(!isFullscreen);
+    return !isFullscreen;
+  }
+  return false;
+});
+
+ipcMain.handle('set-fullscreen', async (_, fullscreen: boolean) => {
+  if (mainWindow) {
+    mainWindow.setFullScreen(fullscreen);
+    return fullscreen;
+  }
+  return false;
+});
+
+ipcMain.handle('is-fullscreen', async () => {
+  if (mainWindow) {
+    return mainWindow.isFullScreen();
+  }
+  return false;
 });
 
 // ログ管理

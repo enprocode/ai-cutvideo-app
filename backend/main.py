@@ -760,24 +760,50 @@ async def find_clips_websocket(websocket: WebSocket):
             })
         
         # 進捗通知を送信しながら処理
-        result = await service.find_clips(
-            video_path, 
-            min_duration, 
-            max_duration,
-            progress_callback=progress_callback
-        )
-        
-        await websocket.send_json({
-            "type": "complete",
-            "clips": result.get("clips", []),
-            "transcription": result.get("transcription", [])
-        })
+        try:
+            result = await service.find_clips(
+                video_path, 
+                min_duration, 
+                max_duration,
+                progress_callback=progress_callback
+            )
+            
+            await websocket.send_json({
+                "type": "complete",
+                "clips": result.get("clips", []),
+                "transcription": result.get("transcription", [])
+            })
+        except MemoryError as e:
+            logger.error(f"メモリ不足エラー: {e}", exc_info=True)
+            await websocket.send_json({
+                "type": "error",
+                "error": "メモリ不足により処理に失敗しました。動画が大きすぎる可能性があります。"
+            })
+        except asyncio.TimeoutError:
+            logger.error("クリップ検出がタイムアウトしました")
+            await websocket.send_json({
+                "type": "error",
+                "error": "処理がタイムアウトしました。動画が大きすぎる可能性があります。"
+            })
+        except Exception as e:
+            logger.error(f"クリップ検出エラー: {e}", exc_info=True)
+            from clipsai_service import ClipsAIError
+            if isinstance(e, ClipsAIError):
+                await websocket.send_json({"type": "error", "error": e.to_dict()})
+            else:
+                await websocket.send_json({"type": "error", "error": str(e)})
         
     except Exception as e:
         logger.error(f"クリップ検出WebSocketエラー: {e}", exc_info=True)
-        await websocket.send_json({"type": "error", "error": str(e)})
+        try:
+            await websocket.send_json({"type": "error", "error": str(e)})
+        except:
+            pass
     finally:
-        await websocket.close()
+        try:
+            await websocket.close()
+        except:
+            pass
 
 # WebSocket（進捗通知用）
 @app.websocket("/ws")
