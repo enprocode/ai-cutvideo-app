@@ -6,10 +6,13 @@ import yt_dlp  # type: ignore
 import os
 import logging
 from pathlib import Path
-from typing import Optional, Dict, Any, Callable
+from typing import Optional, Dict, Any, Callable, List
 import asyncio
 import json
 import threading
+import time
+import re
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -373,4 +376,265 @@ def progress_hook(d: Dict[str, Any]):
                 _progress_callback(finished_data)
             except Exception as e:
                 logger.error(f"進捗コールバックエラー: {e}")
+
+async def get_subtitles(url: str, languages: List[str] = None) -> Optional[Dict[str, str]]:
+    """
+    YouTube動画の字幕を取得
+    
+    Args:
+        url: YouTube URL
+        languages: 取得する字幕の言語コードリスト（デフォルト: ['ja', 'en']）
+    
+    Returns:
+        字幕データ（辞書形式、キーは言語コード、値はVTT形式のテキスト）またはNone
+    """
+    if not validate_youtube_url(url):
+        raise ValueError("無効なYouTube URLです")
+    
+    if languages is None:
+        languages = ['ja', 'en']
+    
+    ydl_opts = {
+        'quiet': True,
+        'no_warnings': False,
+        'logger': logger,
+        'writesubtitles': True,  # 字幕をダウンロード
+        'writeautomaticsub': True,  # 自動生成字幕も取得
+        'subtitleslangs': languages,  # 言語を指定
+        'subtitlesformat': 'vtt',  # VTT形式で取得
+        'skip_download': True,  # 動画はダウンロードしない
+    }
+    
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            
+            if not info:
+                raise ValueError("動画情報の取得に失敗しました")
+            
+            # 利用可能な字幕を確認
+            subtitles = info.get('subtitles', {})
+            automatic_captions = info.get('automatic_captions', {})
+            
+            # 字幕データを取得
+            all_subtitles = {**subtitles, **automatic_captions}
+            
+            if not all_subtitles:
+                logger.warning("字幕が見つかりませんでした")
+                return None
+            
+            # 指定された言語の字幕を取得
+            subtitle_data = {}
+            for lang in languages:
+                if lang in all_subtitles:
+                    # 字幕URLを取得
+                    subtitle_urls = all_subtitles[lang]
+                    # VTT形式を優先
+                    vtt_url = None
+                    for fmt in ['vtt', 'ttml', 'srv3', 'srv2', 'srv1']:
+                        if fmt in subtitle_urls:
+                            vtt_url = subtitle_urls[fmt]['url']
+                            break
+                    
+                    if vtt_url:
+                        # 字幕をダウンロード
+                        try:
+                            response = requests.get(vtt_url, timeout=10)
+                            if response.status_code == 200:
+                                subtitle_data[lang] = response.text
+                                logger.info(f"字幕を取得しました: {lang}")
+                        except Exception as e:
+                            logger.warning(f"字幕のダウンロードに失敗しました ({lang}): {e}")
+            
+            return subtitle_data if subtitle_data else None
+            
+    except Exception as e:
+        logger.error(f"字幕取得エラー: {e}", exc_info=True)
+        return None
+
+async def parse_subtitles_to_segments(subtitle_text: str, language: str = 'ja') -> List[Dict[str, Any]]:
+    """
+    VTT形式の字幕をWhisper形式のセグメントに変換
+    
+    Args:
+        subtitle_text: VTT形式の字幕テキスト
+        language: 言語コード
+    
+    Returns:
+        Whisper形式のセグメントリスト
+    """
+    segments = []
+    
+    # VTT形式のパース
+    # パターン: 00:00:00.000 --> 00:00:05.000
+    pattern = r'(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})\.(\d{3})'
+    
+    lines = subtitle_text.split('\n')
+    i = 0
+    
+    while i < len(lines):
+        line = lines[i].strip()
+        
+        # タイムスタンプ行を検出
+        match = re.match(pattern, line)
+        if match:
+            # 開始時間と終了時間を抽出
+            start_h, start_m, start_s, start_ms = map(int, match.groups()[:4])
+            end_h, end_m, end_s, end_ms = map(int, match.groups()[4:])
+            
+            start_time = start_h * 3600 + start_m * 60 + start_s + start_ms / 1000.0
+            end_time = end_h * 3600 + end_m * 60 + end_s + end_ms / 1000.0
+            
+            # 次の行からテキストを取得
+            text_lines = []
+            i += 1
+            while i < len(lines) and lines[i].strip() and not re.match(pattern, lines[i].strip()):
+                # VTTタグを除去
+                text = re.sub(r'<[^>]+>', '', lines[i].strip())
+                if text:
+                    text_lines.append(text)
+                i += 1
+            
+            if text_lines:
+                text = ' '.join(text_lines)
+                segments.append({
+                    'id': len(segments),
+                    'seek': start_time,
+                    'start': start_time,
+                    'end': end_time,
+                    'text': text,
+                    'tokens': [],
+                    'temperature': 0.0,
+                    'avg_logprob': 0.0,
+                    'compression_ratio': 0.0,
+                    'no_speech_prob': 0.0
+                })
+        else:
+            i += 1
+    
+    logger.info(f"字幕を{len(segments)}セグメントに変換しました")
+    return segments
+
+async def download_video_segment(
+    url: str, 
+    start_time: float, 
+    end_time: float,
+    output_path: Optional[str] = None,
+    progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    progress_queue: Optional[asyncio.Queue] = None
+) -> str:
+    """
+    YouTube動画の特定の部分だけをダウンロード（切り抜き）
+    
+    Args:
+        url: YouTube URL
+        start_time: 開始時間（秒）
+        end_time: 終了時間（秒）
+        output_path: 出力パス
+        progress_callback: 進捗コールバック
+        progress_queue: 進捗キュー
+    
+    Returns:
+        切り抜き後の動画ファイルパス
+    """
+    import tempfile
+    
+    if not validate_youtube_url(url):
+        raise ValueError("無効なYouTube URLです")
+    
+    # 進捗コールバックを設定
+    loop = asyncio.get_event_loop()
+    set_progress_callback(progress_callback, loop, progress_queue)
+    
+    # 一時ファイルパス（全体をダウンロード）
+    temp_dir = tempfile.gettempdir()
+    temp_file = os.path.join(temp_dir, f"youtube_temp_{os.getpid()}_{int(time.time())}.%(ext)s")
+    
+    # 出力パスが指定されていない場合は一時ディレクトリを使用
+    if not output_path:
+        output_path = os.path.join(temp_dir, f"youtube_segment_{os.getpid()}_{int(time.time())}.mp4")
+    
+    # 出力ディレクトリが存在しない場合は作成
+    output_dir = os.path.dirname(output_path)
+    if output_dir and not os.path.exists(output_dir):
+        os.makedirs(output_dir, exist_ok=True)
+    
+    # ダウンロードオプション（一時ファイルに全体をダウンロード）
+    ydl_opts = {
+        'format': 'bestvideo+bestaudio/best',
+        'outtmpl': temp_file,
+        'merge_output_format': 'mp4',
+        'noplaylist': True,
+        'quiet': True,
+        'no_warnings': False,
+        'logger': logger,
+        'progress_hooks': [progress_hook],
+    }
+    
+    downloaded_file_path = None
+    
+    try:
+        # 1. 動画全体を一時ファイルにダウンロード
+        logger.info(f"動画をダウンロード中... (一時ファイル: {temp_file})")
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            await loop.run_in_executor(None, ydl.download, [url])
+        
+        # ダウンロードされたファイルを検索
+        base_path = temp_file.replace('%(ext)s', '').replace('.mp4', '').replace('.webm', '').replace('.mkv', '')
+        temp_dir_for_search = os.path.dirname(base_path) if os.path.dirname(base_path) else os.path.dirname(temp_file)
+        base_name = os.path.basename(base_path) if base_path else os.path.basename(temp_file)
+        
+        if temp_dir_for_search and os.path.exists(temp_dir_for_search):
+            files = os.listdir(temp_dir_for_search)
+            for file in files:
+                if file.endswith(('.mp4', '.webm', '.mkv')):
+                    file_base = os.path.splitext(file)[0]
+                    if base_name in file_base or file_base.startswith(base_name) or file.startswith(base_name):
+                        downloaded_file_path = os.path.join(temp_dir_for_search, file)
+                        break
+        
+        if not downloaded_file_path or not os.path.exists(downloaded_file_path):
+            raise FileNotFoundError("ダウンロードした一時ファイルが見つかりません")
+        
+        logger.info(f"ダウンロード完了: {downloaded_file_path}")
+        
+        # 2. 必要な部分だけを切り抜き
+        logger.info(f"切り抜き中: {start_time}秒 ～ {end_time}秒")
+        duration = end_time - start_time
+        
+        # FFmpegで切り抜き（再エンコードなし、高速）
+        from video_processor import cut_video
+        await cut_video(
+            downloaded_file_path,
+            output_path,
+            start_time,
+            end_time,
+            resolution=None,  # 元の解像度を維持
+            bitrate=None,
+            framerate=None,
+            audio_quality=128
+        )
+        
+        logger.info(f"切り抜き完了: {output_path}")
+        
+        # 3. 一時ファイルを削除
+        try:
+            if os.path.exists(downloaded_file_path):
+                os.remove(downloaded_file_path)
+                logger.info(f"一時ファイルを削除しました: {downloaded_file_path}")
+        except Exception as e:
+            logger.warning(f"一時ファイルの削除に失敗しました: {e}")
+        
+        return output_path
+        
+    except Exception as e:
+        # エラー時も一時ファイルを削除
+        if downloaded_file_path and os.path.exists(downloaded_file_path):
+            try:
+                os.remove(downloaded_file_path)
+            except:
+                pass
+        raise
+    finally:
+        set_progress_callback(None, None, None)
 

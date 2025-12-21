@@ -626,6 +626,90 @@ ipcMain.handle('get-youtube-info', async (_, url: string) => {
   }
 });
 
+ipcMain.handle('get-youtube-subtitles', async (_, url: string, languages?: string[]) => {
+  log.info('YouTube字幕の取得を開始:', url);
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const result = await callPythonAPI('/api/youtube/subtitles', 'POST', { 
+      url,
+      languages: languages || ['ja', 'en']
+    });
+    log.info('YouTube字幕の取得が完了しました:', { segments: result.segments?.length || 0 });
+    return result;
+  } catch (error: any) {
+    log.error('YouTube字幕の取得に失敗しました:', error);
+    throw new Error(`YouTube字幕の取得に失敗しました: ${error.message}`);
+  }
+});
+
+ipcMain.handle('download-youtube-segment', async (_, url: string, startTime: number, endTime: number, outputPath?: string) => {
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    const finalOutputPath = outputPath || path.join(os.tmpdir(), `youtube_segment_${Date.now()}.mp4`);
+    log.info('YouTube動画のセグメントダウンロードを開始:', { url, startTime, endTime, outputPath: finalOutputPath });
+    
+    // WebSocket経由でダウンロード（進捗通知付き）
+    return new Promise((resolve, reject) => {
+      const WebSocket = require('ws');
+      const ws = new WebSocket(`ws://127.0.0.1:8000/ws/youtube/download-segment`);
+      
+      ws.on('open', () => {
+        log.info('WebSocket接続が確立されました');
+        ws.send(JSON.stringify({
+          url,
+          start_time: startTime,
+          end_time: endTime,
+          output_path: finalOutputPath
+        }));
+      });
+      
+      ws.on('message', (data: Buffer) => {
+        try {
+          const message = JSON.parse(data.toString());
+          
+          if (message.type === 'progress') {
+            const progress = message.data;
+            if (mainWindow) {
+              mainWindow.webContents.send('youtube-segment-download-progress', progress);
+            }
+          } else if (message.type === 'complete') {
+            if (message.path) {
+              log.info('YouTubeセグメントダウンロード完了:', message.path);
+              ws.close();
+              resolve(message.path);
+            } else {
+              ws.close();
+              reject(new Error('ダウンロード完了しましたが、ファイルパスが取得できませんでした'));
+            }
+          } else if (message.type === 'error') {
+            log.error('YouTubeセグメントダウンロードエラー:', message.error);
+            ws.close();
+            reject(new Error(message.error));
+          }
+        } catch (error: any) {
+          log.error('WebSocketメッセージの解析エラー:', error);
+        }
+      });
+      
+      ws.on('error', (error: Error) => {
+        log.error('WebSocketエラー:', error);
+        reject(new Error(`WebSocket接続エラー: ${error.message}`));
+      });
+      
+      ws.on('close', () => {
+        log.info('WebSocket接続が閉じられました');
+      });
+    });
+  } catch (error: any) {
+    log.error('YouTube動画のセグメントダウンロードエラー:', error);
+    throw new Error(`YouTube動画のセグメントダウンロードに失敗しました: ${error.message}`);
+  }
+});
+
 ipcMain.handle('select-video-file', async () => {
   const result = await dialog.showOpenDialog(mainWindow!, {
     properties: ['openFile'],

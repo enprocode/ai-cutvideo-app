@@ -34,7 +34,7 @@ function App() {
   React.useEffect(() => {
     logger.info('[App] アプリケーションが起動しました');
     logger.info('[App] React version:', React.version);
-    logger.info('[App] 環境:', import.meta.env.MODE);
+    logger.info('[App] 環境:', (import.meta as any).env?.MODE || 'production');
     
     // Gemini APIキーの確認
     const apiKey = localStorage.getItem('gemini_api_key');
@@ -62,6 +62,39 @@ function App() {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const handleVideoLoad = (filePath: string, isYouTube: boolean) => {
+    // YouTube URL形式かチェック
+    if (isYouTube && filePath.startsWith('youtube://')) {
+      const youtubeUrl = filePath.replace('youtube://', '');
+      
+      // 字幕データを確認
+      const subtitleData = localStorage.getItem(`youtube_subtitles_${youtubeUrl}`);
+      if (subtitleData) {
+        try {
+          const parsed = JSON.parse(subtitleData);
+          setTranscription(parsed.transcription);
+          logger.info('[App] YouTube字幕データを読み込みました');
+          
+          // 動画情報を保存（後でダウンロード時に使用）
+          setVideoPath(youtubeUrl); // YouTube URLを保存
+          setVideoUrl(''); // 実際の動画ファイルはまだない
+          
+          setCuts([]);
+          return;
+        } catch (error) {
+          logger.error('[App] 字幕データの読み込みに失敗しました:', error);
+        }
+      }
+      
+      // 字幕がない場合は、通常の処理にフォールバック
+      // この場合は動画をダウンロードする必要がある
+      setVideoPath(youtubeUrl);
+      setVideoUrl('');
+      setTranscription([]);
+      setCuts([]);
+      return;
+    }
+    
+    // 通常のローカルファイルの処理（変更なし）
     setVideoPath(filePath);
     // ファイルパスをfile://プロトコルで使用するために正規化
     // Windowsのバックスラッシュをスラッシュに変換
@@ -144,25 +177,64 @@ function App() {
     if (!videoPath) return;
 
     try {
-      // エクスポート先を決定（プロジェクトフォルダがあれば使用、なければ一時フォルダ）
-      let outputPath: string;
-      if (projectFolders) {
-        const videoName = videoPath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '') || 'video';
-        const timestamp = `${Math.floor(cut.start)}_${Math.floor(cut.end)}`;
-        outputPath = `${projectFolders.exports}/${videoName}_${timestamp}.mp4`;
+      // YouTube URLかチェック
+      const isYouTubeUrl = videoPath.startsWith('http://') || videoPath.startsWith('https://');
+      
+      if (isYouTubeUrl) {
+        // YouTube動画の場合、切り抜き部分だけをダウンロード
+        // エクスポート先を決定（プロジェクトフォルダがあれば使用、なければ一時フォルダ）
+        let outputPath: string;
+        if (projectFolders) {
+          const videoInfo = JSON.parse(localStorage.getItem(`youtube_info_${videoPath}`) || '{}');
+          const videoName = (videoInfo.info?.title || 'video').replace(/[^\w\s-]/g, '').substring(0, 100);
+          const timestamp = `${Math.floor(cut.start)}_${Math.floor(cut.end)}`;
+          outputPath = `${projectFolders.exports}/${videoName}_${timestamp}.mp4`;
+        } else {
+          outputPath = `/tmp/cut_${cut.start}_${cut.end}.mp4`;
+        }
+        
+        // 切り抜き部分だけをダウンロード
+        logger.info('[App] YouTube動画のセグメントをダウンロード中...');
+        const downloadedPath = await (window as any).electronAPI.downloadYouTubeSegment(
+          videoPath, // YouTube URL
+          cut.start,
+          cut.end,
+          outputPath
+        );
+        
+        // ダウンロードした動画を処理（エクスポート設定を適用）
+        await (window as any).electronAPI.processVideo(
+          downloadedPath,
+          outputPath,
+          0, // 既に切り抜き済みなので0から
+          cut.end - cut.start,
+          exportSettings
+        );
+        
+        alert('切り抜き動画をエクスポートしました: ' + outputPath);
+        logger.info('[App] YouTube動画をエクスポートしました:', outputPath);
       } else {
-        outputPath = `/tmp/cut_${cut.start}_${cut.end}.mp4`;
-      }
+        // 通常のローカルファイルの処理（変更なし）
+        // エクスポート先を決定（プロジェクトフォルダがあれば使用、なければ一時フォルダ）
+        let outputPath: string;
+        if (projectFolders) {
+          const videoName = videoPath.split(/[/\\]/).pop()?.replace(/\.[^/.]+$/, '') || 'video';
+          const timestamp = `${Math.floor(cut.start)}_${Math.floor(cut.end)}`;
+          outputPath = `${projectFolders.exports}/${videoName}_${timestamp}.mp4`;
+        } else {
+          outputPath = `/tmp/cut_${cut.start}_${cut.end}.mp4`;
+        }
 
-      await (window as any).electronAPI.processVideo(
-        videoPath,
-        outputPath,
-        cut.start,
-        cut.end,
-        exportSettings  // エクスポート設定を渡す
-      );
-      alert('切り抜き動画をエクスポートしました: ' + outputPath);
-      logger.info('[App] 動画をエクスポートしました:', outputPath);
+        await (window as any).electronAPI.processVideo(
+          videoPath,
+          outputPath,
+          cut.start,
+          cut.end,
+          exportSettings  // エクスポート設定を渡す
+        );
+        alert('切り抜き動画をエクスポートしました: ' + outputPath);
+        logger.info('[App] 動画をエクスポートしました:', outputPath);
+      }
     } catch (error) {
       logger.error('エクスポートエラー:', error);
       alert('エクスポートに失敗しました');
@@ -369,6 +441,8 @@ function App() {
                       <BatchExportPanel
                         cuts={cuts}
                         inputPath={videoPath}
+                        projectFolders={projectFolders}
+                        exportSettings={exportSettings}
                       />
                     </div>
                     <div className="panel-section">

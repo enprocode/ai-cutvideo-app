@@ -198,6 +198,95 @@ async def download_youtube_websocket(websocket: WebSocket):
     finally:
         await websocket.close()
 
+@app.websocket("/ws/youtube/download-segment")
+async def download_youtube_segment_websocket(websocket: WebSocket):
+    """YouTube動画の特定の部分だけをダウンロード（WebSocket経由）"""
+    await websocket.accept()
+    try:
+        data = await websocket.receive_json()
+        url = data.get('url')
+        start_time = data.get('start_time')
+        end_time = data.get('end_time')
+        output_path = data.get('output_path')
+        
+        if not url or start_time is None or end_time is None:
+            await websocket.send_json({"type": "error", "error": "url, start_time, end_timeが必要です"})
+            await websocket.close()
+            return
+        
+        from youtube_downloader import download_video_segment
+        
+        # 進捗キューを作成
+        progress_queue = asyncio.Queue()
+        
+        async def download_task():
+            try:
+                result = await download_video_segment(
+                    url,
+                    float(start_time),
+                    float(end_time),
+                    output_path,
+                    progress_queue=progress_queue
+                )
+                await progress_queue.put({"status": "complete", "path": result})
+            except Exception as e:
+                logger.error(f"ダウンロードタスクエラー: {e}")
+                await progress_queue.put({"status": "error", "error": str(e)})
+        
+        # ダウンロードタスクを開始
+        download_future = asyncio.create_task(download_task())
+        
+        # 進捗を送信
+        result_path = None
+        error_message = None
+        
+        while True:
+            try:
+                progress_data = await asyncio.wait_for(progress_queue.get(), timeout=1.0)
+                
+                if progress_data.get("status") == "complete":
+                    result_path = progress_data.get("path")
+                    await websocket.send_json({
+                        "type": "complete",
+                        "path": result_path
+                    })
+                    break
+                elif progress_data.get("status") == "error":
+                    error_message = progress_data.get("error")
+                    await websocket.send_json({
+                        "type": "error",
+                        "error": error_message
+                    })
+                    break
+                else:
+                    await websocket.send_json({
+                        "type": "progress",
+                        "data": progress_data
+                    })
+            except asyncio.TimeoutError:
+                # タイムアウト時は継続
+                if download_future.done():
+                    try:
+                        exception = download_future.exception()
+                        if exception:
+                            error_message = str(exception)
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": error_message
+                            })
+                            break
+                    except:
+                        pass
+                continue
+        
+        await download_future
+        await websocket.close()
+        
+    except Exception as e:
+        logger.error(f"YouTubeセグメントダウンロードWebSocketエラー: {e}")
+        await websocket.send_json({"type": "error", "error": str(e)})
+        await websocket.close()
+
 @app.post("/api/youtube/info")
 async def get_youtube_info(request: dict):
     """YouTube動画情報を取得"""
@@ -210,6 +299,41 @@ async def get_youtube_info(request: dict):
         return {"status": "success", "info": info}
     except Exception as e:
         logger.error(f"YouTube情報取得エラー: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/youtube/subtitles")
+async def get_youtube_subtitles(request: dict):
+    """YouTube動画の字幕を取得"""
+    try:
+        url = request.get('url')
+        languages = request.get('languages', ['ja', 'en'])
+        
+        if not url:
+            raise ValueError("URLが必要です")
+        
+        from youtube_downloader import get_subtitles, parse_subtitles_to_segments
+        
+        # 字幕を取得
+        subtitle_data = await get_subtitles(url, languages)
+        
+        if not subtitle_data:
+            return {"status": "error", "message": "字幕が見つかりませんでした"}
+        
+        # 日本語字幕を優先、なければ最初の言語を使用
+        preferred_lang = 'ja' if 'ja' in subtitle_data else list(subtitle_data.keys())[0]
+        subtitle_text = subtitle_data[preferred_lang]
+        
+        # Whisper形式に変換
+        segments = await parse_subtitles_to_segments(subtitle_text, preferred_lang)
+        
+        return {
+            "status": "success",
+            "segments": segments,
+            "language": preferred_lang,
+            "available_languages": list(subtitle_data.keys())
+        }
+    except Exception as e:
+        logger.error(f"YouTube字幕取得エラー: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # 文字起こし

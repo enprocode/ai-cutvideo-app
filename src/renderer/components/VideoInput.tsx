@@ -58,11 +58,37 @@ export default function VideoInput({ onVideoLoad, onLoadingChange, projectFolder
     (window as any).electronAPI.onYouTubeDownloadProgress(progressHandler);
 
     try {
-      // YouTube情報を取得
+      // 1. YouTube情報を取得
       const info = await (window as any).electronAPI.getYouTubeInfo(youtubeUrl);
-      const confirmDownload = confirm(
-        `以下の動画をダウンロードしますか？\n\nタイトル: ${info.title}\n長さ: ${Math.floor(info.duration / 60)}分${info.duration % 60}秒`
-      );
+      
+      // 2. 字幕データを取得（あれば）
+      let transcription: any[] = [];
+      let hasSubtitles = false;
+      
+      try {
+        setDownloadStatus('字幕データを取得中...');
+        const subtitleResult = await (window as any).electronAPI.getYouTubeSubtitles(youtubeUrl);
+        
+        if (subtitleResult.segments && subtitleResult.segments.length > 0) {
+          transcription = subtitleResult.segments;
+          hasSubtitles = true;
+          setDownloadStatus('字幕データを取得しました');
+          logger.info(`字幕データを取得: ${transcription.length}セグメント`);
+        }
+      } catch (error) {
+        // 字幕が取得できない場合は通常の文字起こしにフォールバック
+        logger.warn('字幕の取得に失敗しました。通常の文字起こしを実行します。', error);
+        hasSubtitles = false;
+      }
+
+      // 3. 確認ダイアログ（字幕の有無を表示）
+      const subtitleMessage = hasSubtitles 
+        ? `\n字幕データを取得しました（${transcription.length}セグメント）\n文字起こしは不要です。`
+        : `\n字幕データが見つかりませんでした。\n動画をダウンロード後に文字起こしを実行します。`;
+      
+      const confirmMessage = `以下の動画を読み込みますか？\n\nタイトル: ${info.title}\n長さ: ${Math.floor(info.duration / 60)}分${info.duration % 60}秒${subtitleMessage}`;
+      
+      const confirmDownload = confirm(confirmMessage);
 
       if (!confirmDownload) {
         setIsDownloading(false);
@@ -72,35 +98,33 @@ export default function VideoInput({ onVideoLoad, onLoadingChange, projectFolder
         return;
       }
 
-      // 保存先を決定（プロジェクトフォルダがあれば使用、なければ選択ダイアログ）
-      let savePath: string | null = null;
-      if (projectFolders) {
-        // プロジェクトフォルダのvideosフォルダを使用
-        const safeTitle = info.title.replace(/[^\w\s-]/g, '').substring(0, 100);
-        savePath = `${projectFolders.videos}/${safeTitle}.mp4`;
-      } else {
-        // プロジェクトフォルダがない場合は選択ダイアログを表示
-        const safeTitle = info.title.replace(/[^\w\s-]/g, '').substring(0, 100);
-        const defaultFilename = `${safeTitle}.mp4`;
-        savePath = await (window as any).electronAPI.selectSavePath(defaultFilename);
-
-        if (!savePath) {
-          // 保存先が選択されなかった場合（キャンセル）
-          setIsDownloading(false);
-          onLoadingChange(false);
-          setDownloadProgress(0);
-          setDownloadStatus('');
-          return;
-        }
-      }
-
-      setDownloadStatus('ダウンロード開始...');
-
-      // 動画をダウンロード（選択した保存先を使用）
-      const downloadedPath = await (window as any).electronAPI.downloadYouTube(youtubeUrl, savePath);
+      // 4. 動画はまだダウンロードしない
+      // YouTube URLと字幕データを保存して、後で切り抜き時にダウンロード
+      setDownloadStatus('準備完了');
       setDownloadProgress(100);
-      setDownloadStatus('完了');
-      onVideoLoad(downloadedPath, true);
+      
+      // 動画パスの代わりにYouTube URLを渡す（特別な形式で識別）
+      const youtubeVideoPath = `youtube://${youtubeUrl}`;
+      
+      // 字幕データがあれば一緒に渡す
+      if (hasSubtitles) {
+        // 字幕データをlocalStorageに保存（後で使用）
+        localStorage.setItem(`youtube_subtitles_${youtubeUrl}`, JSON.stringify({
+          url: youtubeUrl,
+          transcription: transcription,
+          info: info
+        }));
+      }
+      
+      // 動画情報を保存
+      localStorage.setItem(`youtube_info_${youtubeUrl}`, JSON.stringify({
+        url: youtubeUrl,
+        info: info,
+        hasSubtitles: hasSubtitles
+      }));
+      
+      // 動画を読み込む（URL形式で、実際のダウンロードは後で）
+      onVideoLoad(youtubeVideoPath, true);
     } catch (error: any) {
       alert(`YouTube動画の読み込みに失敗しました: ${error.message}`);
       setDownloadStatus('エラー');

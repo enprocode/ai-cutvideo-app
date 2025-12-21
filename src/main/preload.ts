@@ -27,6 +27,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getYouTubeInfo: (url: string) =>
     ipcRenderer.invoke('get-youtube-info', url),
+  getYouTubeSubtitles: (url: string, languages?: string[]) =>
+    ipcRenderer.invoke('get-youtube-subtitles', url, languages),
+  downloadYouTubeSegment: (url: string, startTime: number, endTime: number, outputPath?: string) =>
+    ipcRenderer.invoke('download-youtube-segment', url, startTime, endTime, outputPath),
+  onYouTubeSegmentDownloadProgress: (callback: (progress: any) => void) => {
+    ipcRenderer.on('youtube-segment-download-progress', (_, progress) => callback(progress));
+  },
   selectVideoFile: () =>
     ipcRenderer.invoke('select-video-file'),
   selectSavePath: (defaultFilename: string) =>
