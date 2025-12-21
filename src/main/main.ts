@@ -58,8 +58,6 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1366,
     height: 768,
-    minWidth: 1024,
-    minHeight: 600,
     show: false, // 最初は非表示にして、読み込み完了後に表示
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
