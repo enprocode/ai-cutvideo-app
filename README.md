@@ -75,7 +75,8 @@ GEMINI_API_KEY=your_gemini_api_key_here
 npm run dev
 ```
 
-Pythonサーバーは自動的に起動します。手動で起動する場合：
+Pythonサーバーは自動的に起動します。
+手動で起動する場合：
 ```bash
 npm run dev:python
 ```
@@ -116,6 +117,8 @@ npm run build:all
 - [設計仕様書](doc/design-spec.md)
 - [API仕様書](doc/api-spec.md)
 - [ユーザーガイド](doc/user-guide.md)
+- [起動確認チェックリスト](doc/STARTUP_CHECK.md)
+- [Python環境セットアップ](doc/INSTALL_PYTHON.md)
 
 ## 技術スタック
 

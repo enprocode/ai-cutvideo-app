@@ -185,9 +185,45 @@ pip install torch --index-url https://download.pytorch.org/whl/cu118
 pip install torch --index-url https://download.pytorch.org/whl/cu126
 ```
 
-### openai-whisperのインストールエラー
+### openai-whisper / faster-whisperのインストールエラー
 
-`openai-whisper`は`torch`に依存しているため、先に`torch`をインストールしてください。
+**llvmliteのビルドエラーが発生する場合**:
+
+`openai-whisper`は`numba`に依存しており、`numba`は`llvmlite`を必要とします。`llvmlite`のビルドにはLLVMが必要です。
+
+**解決策1: faster-whisperを使用（推奨）**
+
+`faster-whisper`は`numba`に依存せず、より高速です。`requirements.txt`では既に`faster-whisper`を使用しています。
+
+```bash
+pip install faster-whisper
+```
+
+**解決策2: LLVMをインストールしてopenai-whisperを使用**
+
+macOSの場合：
+```bash
+# LLVMをインストール
+brew install llvm
+
+# 環境変数を設定
+export LLVM_CONFIG=/opt/homebrew/opt/llvm/bin/llvm-config
+# または（Intel Macの場合）
+export LLVM_CONFIG=/usr/local/opt/llvm/bin/llvm-config
+
+# openai-whisperをインストール
+pip install openai-whisper
+```
+
+**解決策3: ビルド済みのllvmliteを使用**
+
+```bash
+# 最新のビルド済みllvmliteをインストール
+pip install --upgrade llvmlite
+
+# その後、openai-whisperをインストール
+pip install openai-whisper
+```
 
 ### FFmpegがインストールされていない場合
 

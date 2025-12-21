@@ -253,8 +253,18 @@ function createWindow() {
   log.info('ウィンドウの作成が完了しました');
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   log.info('Electronアプリの準備が完了しました');
+  
+  // Pythonサーバーを起動
+  try {
+    await startPythonServer();
+    log.info('Pythonバックエンドサーバーが起動しました');
+  } catch (error: any) {
+    log.error('Pythonサーバーの起動に失敗しました:', error);
+    // サーバーが起動しなくてもアプリは起動する（旧実装にフォールバック）
+  }
+  
   createWindow();
 
   app.on('activate', () => {
