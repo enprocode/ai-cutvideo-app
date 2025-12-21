@@ -31,8 +31,8 @@ import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import * as os from 'os';
 // @ts-ignore - electron-logの型定義が含まれていない場合がある
 import log from 'electron-log';
-import { startPythonServer, stopPythonServer, callPythonAPI, isServerReady } from '@/main/python-server';
-import { BatchExportManager } from '@/main/batch-export-manager';
+import { startPythonServer, stopPythonServer, callPythonAPI, isServerReady } from './python-server';
+import { BatchExportManager } from './batch-export-manager';
 
 // electron-logの設定
 log.transports.file.level = 'info';
@@ -63,6 +63,8 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // ローカルファイルへのアクセスを許可（開発環境）
+      webSecurity: false,
     },
   });
 
@@ -82,7 +84,14 @@ function createWindow() {
     log.error('ページの読み込みに失敗しました:', errorCode, errorDescription);
   });
 
+  // 開発モードの判定（NODE_ENVが設定されていない場合も開発モードとみなす）
+  const isDevelopment = process.env.NODE_ENV !== 'production';
+  
   mainWindow.webContents.on('console-message', (event, level, message) => {
+    // 開発環境ではCSP警告をフィルタリング（Viteの開発サーバーはunsafe-evalを使用）
+    if (isDevelopment && typeof message === 'string' && message.includes('Content Security Policy')) {
+      return; // CSP警告を表示しない
+    }
     if (level === 0) log.info('[Renderer]', message);
     else if (level === 1) log.warn('[Renderer]', message);
     else if (level === 2) log.error('[Renderer]', message);
@@ -134,9 +143,6 @@ function createWindow() {
     log.error('レンダラープロセスがクラッシュしました:', { killed });
   });
 
-  // 開発モードの判定（NODE_ENVが設定されていない場合も開発モードとみなす）
-  const isDevelopment = process.env.NODE_ENV !== 'production';
-  
   // Viteサーバーが起動するまでポーリングで確認
   const checkViteServer = async (retries = 30) => {
     try {
@@ -195,8 +201,9 @@ function createWindow() {
     if (mainWindow) {
       mainWindow.webContents.openDevTools();
       
-      // まずローディング画面を表示
-      const loadingPath = path.join(__dirname, '../renderer/loading.html');
+      // まずローディング画面を表示（開発環境ではsrc/renderer/loading.htmlを使用）
+      const projectRoot = path.resolve(__dirname, '../..');
+      const loadingPath = path.join(projectRoot, 'src/renderer/loading.html');
       log.info('ローディング画面を表示:', loadingPath);
       
       // ローディング画面を読み込んでから、Viteサーバーのチェックを開始
@@ -298,8 +305,12 @@ app.on('will-quit', async () => {
 });
 
 // IPC handlers
-ipcMain.handle('process-video', async (_, inputPath: string, outputPath: string, startTime: number, endTime: number) => {
-  log.info('動画処理を開始:', { inputPath, outputPath, startTime, endTime });
+ipcMain.handle('get-temp-path', async (_, filename: string) => {
+  return path.join(os.tmpdir(), filename);
+});
+
+ipcMain.handle('process-video', async (_, inputPath: string, outputPath: string, startTime: number, endTime: number, exportSettings?: any) => {
+  log.info('動画処理を開始:', { inputPath, outputPath, startTime, endTime, exportSettings });
   try {
     if (!isServerReady()) {
       throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
@@ -308,7 +319,11 @@ ipcMain.handle('process-video', async (_, inputPath: string, outputPath: string,
       input_path: inputPath,
       output_path: outputPath,
       start_time: startTime,
-      end_time: endTime
+      end_time: endTime,
+      resolution: exportSettings?.resolution || '1080p',
+      bitrate: exportSettings?.bitrate || '5000k',
+      framerate: exportSettings?.framerate || 30,
+      audio_quality: exportSettings?.audioQuality || 128
     });
     log.info('動画処理が完了しました:', result.path);
     return result.path;
@@ -343,6 +358,42 @@ ipcMain.handle('read-audio-file', async (_, audioPath: string) => {
   return audioData.buffer.slice(audioData.byteOffset, audioData.byteOffset + audioData.byteLength);
 });
 
+ipcMain.handle('transcribe-audio', async (_, audioPath: string, language?: string) => {
+  log.info('文字起こしを開始:', { audioPath, language });
+  try {
+    if (!isServerReady()) {
+      throw new Error('Pythonサーバーが起動していません。アプリを再起動してください。');
+    }
+    // タイムアウトを長めに設定（Whisperモデルの読み込みに時間がかかるため）
+    const result = await Promise.race([
+      callPythonAPI('/api/transcribe', 'POST', {
+        audio_path: audioPath,
+        language: language || 'ja'
+      }),
+      new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('文字起こしがタイムアウトしました（30分）')), 30 * 60 * 1000)
+      )
+    ]) as any;
+    log.info('文字起こしが完了しました:', { segments: result.segments?.length || 0 });
+    return result.segments || [];
+  } catch (error: any) {
+    log.error('文字起こしエラー:', error.message);
+    // Pythonサーバーがクラッシュした可能性がある場合は、再起動を試みる
+    if (error.message.includes('socket hang up') || error.message.includes('ECONNRESET')) {
+      log.warn('Pythonサーバーがクラッシュした可能性があります。再起動を試みます...');
+      try {
+        await stopPythonServer();
+        await new Promise(resolve => setTimeout(resolve, 2000)); // 2秒待機
+        await startPythonServer();
+        log.info('Pythonサーバーを再起動しました');
+      } catch (restartError: any) {
+        log.error('Pythonサーバーの再起動に失敗しました:', restartError.message);
+      }
+    }
+    throw error;
+  }
+});
+
 ipcMain.handle('download-youtube', async (_, url: string, outputPath?: string) => {
   try {
     if (!isServerReady()) {
@@ -350,11 +401,76 @@ ipcMain.handle('download-youtube', async (_, url: string, outputPath?: string) =
     }
     const finalOutputPath = outputPath || path.join(os.tmpdir(), `youtube_${Date.now()}.mp4`);
     log.info('YouTube動画のダウンロードを開始:', { url, outputPath: finalOutputPath });
-    const result = await callPythonAPI('/api/youtube/download', 'POST', {
-      url,
-      output_path: finalOutputPath
+    
+    // WebSocket経由でダウンロード（進捗通知付き）
+    return new Promise((resolve, reject) => {
+      const WebSocket = require('ws');
+      const ws = new WebSocket(`ws://127.0.0.1:8000/ws/youtube/download`);
+      
+      ws.on('open', () => {
+        log.info('WebSocket接続が確立されました');
+        ws.send(JSON.stringify({
+          url,
+          output_path: finalOutputPath
+        }));
+      });
+      
+      ws.on('message', (data: Buffer) => {
+        try {
+          const message = JSON.parse(data.toString());
+          
+          if (message.type === 'progress') {
+            // 進捗情報をフロントエンドに送信
+            const progress = message.data;
+            if (mainWindow) {
+              // エンコード進捗の場合
+              if (progress.status === 'encoding' || progress.status === 'encoding_finished') {
+                mainWindow.webContents.send('youtube-download-progress', {
+                  percent: progress.percent || 0,
+                  percentStr: progress.percent_str || 'エンコード中...',
+                  speed: 'N/A',
+                  status: progress.status,
+                  message: progress.message || 'エンコード処理中...'
+                });
+              } else {
+                // ダウンロード進捗の場合
+                mainWindow.webContents.send('youtube-download-progress', {
+                  percent: progress.percent || 0,
+                  percentStr: progress.percent_str || '0%',
+                  speed: progress.speed || 'N/A',
+                  status: progress.status
+                });
+              }
+            }
+          } else if (message.type === 'complete') {
+            if (message.path) {
+              log.info('YouTubeダウンロード完了:', message.path);
+              ws.close();
+              resolve(message.path);
+            } else {
+              log.error('YouTubeダウンロード完了しましたが、ファイルパスが取得できませんでした');
+              ws.close();
+              reject(new Error('ダウンロード完了しましたが、ファイルパスが取得できませんでした'));
+            }
+          } else if (message.type === 'error') {
+            log.error('YouTubeダウンロードエラー:', message.error);
+            ws.close();
+            reject(new Error(message.error));
+          }
+        } catch (error: any) {
+          log.error('WebSocketメッセージの解析エラー:', error);
+        }
+      });
+      
+      ws.on('error', (error: Error) => {
+        log.error('WebSocketエラー:', error);
+        reject(new Error(`WebSocket接続エラー: ${error.message}`));
+      });
+      
+      ws.on('close', () => {
+        log.info('WebSocket接続が閉じられました');
+      });
     });
-    return result.path;
   } catch (error: any) {
     log.error('YouTube動画のダウンロードエラー:', error);
     throw new Error(`YouTube動画のダウンロードに失敗しました: ${error.message}`);

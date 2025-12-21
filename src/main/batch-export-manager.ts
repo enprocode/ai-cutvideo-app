@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { callPythonAPI, isServerReady } from '@/main/python-server';
+import { callPythonAPI, isServerReady } from './python-server';
 import log from 'electron-log';
 
 export interface BatchExportTask {

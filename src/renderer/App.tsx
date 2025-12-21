@@ -56,7 +56,10 @@ function App() {
 
   const handleVideoLoad = (path: string, isYouTube: boolean) => {
     setVideoPath(path);
-    setVideoUrl(`file://${path}`);
+    // ファイルパスをURLエンコードしてfile://プロトコルで使用
+    // macOS/Linuxではfile://の後に/が必要
+    const encodedPath = path.split('/').map(segment => encodeURIComponent(segment)).join('/');
+    setVideoUrl(`file:///${encodedPath}`);
     setTranscription([]);
     setCuts([]);
   };
@@ -68,10 +71,8 @@ function App() {
     setTranscriptionProgress(0);
     
     try {
-      // 一時的な音声ファイルパス
-      const os = require('os');
-      const path = require('path');
-      const audioPath = path.join(os.tmpdir(), `audio_${Date.now()}.wav`);
+      // 一時的な音声ファイルパス（IPC経由で取得）
+      const audioPath = await (window as any).electronAPI.getTempPath(`audio_${Date.now()}.wav`);
       
       // 音声を抽出（Electron API経由）
       setTranscriptionProgress(10);
@@ -102,7 +103,8 @@ function App() {
         videoPath,
         outputPath,
         cut.start,
-        cut.end
+        cut.end,
+        exportSettings  // エクスポート設定を渡す
       );
       alert('切り抜き動画をエクスポートしました: ' + outputPath);
     } catch (error) {

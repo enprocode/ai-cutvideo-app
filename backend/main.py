@@ -46,6 +46,10 @@ class ProcessVideoRequest(BaseModel):
     output_path: str
     start_time: float
     end_time: float
+    resolution: Optional[str] = None  # '1080p', '720p', '480p'
+    bitrate: Optional[str] = None  # 例: '5000k'
+    framerate: Optional[int] = None  # 例: 30
+    audio_quality: Optional[int] = None  # 例: 128
 
 class TextOverlayRequest(BaseModel):
     input_path: str
@@ -71,12 +75,123 @@ async def health():
 async def download_youtube(request: YouTubeDownloadRequest):
     """YouTube動画をダウンロード"""
     try:
-        from backend.youtube_downloader import download_video
+        from youtube_downloader import download_video
         result = await download_video(request.url, request.output_path)
         return {"status": "success", "path": result}
     except Exception as e:
         logger.error(f"YouTubeダウンロードエラー: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+# YouTubeダウンロード（WebSocket経由で進捗通知）
+@app.websocket("/ws/youtube/download")
+async def download_youtube_websocket(websocket: WebSocket):
+    """WebSocket経由でYouTube動画をダウンロード（進捗通知付き）"""
+    await websocket.accept()
+    try:
+        # URLと出力パスを受信
+        data = await websocket.receive_json()
+        url = data.get('url')
+        output_path = data.get('output_path')
+        
+        if not url:
+            await websocket.send_json({"error": "URLが必要です"})
+            await websocket.close()
+            return
+        
+        # 進捗データを保存するためのキュー
+        progress_queue = asyncio.Queue()
+        
+        # ダウンロードを別タスクで実行
+        from youtube_downloader import download_video
+        
+        async def download_task():
+            try:
+                result_path = await download_video(url, output_path, None, progress_queue)
+                await progress_queue.put({"status": "complete", "path": result_path})
+            except Exception as e:
+                logger.error(f"ダウンロードタスクエラー: {e}")
+                await progress_queue.put({"status": "error", "error": str(e)})
+        
+        # ダウンロードタスクを開始
+        download_future = asyncio.create_task(download_task())
+        
+        # 進捗を送信
+        result_path = None
+        error_message = None
+        
+        while True:
+            try:
+                # タイムアウト付きでキューから取得
+                progress_data = await asyncio.wait_for(progress_queue.get(), timeout=0.1)
+                
+                if progress_data.get("status") == "complete":
+                    result_path = progress_data.get("path")
+                    await websocket.send_json({
+                        "type": "complete",
+                        "path": result_path
+                    })
+                    break
+                elif progress_data.get("status") == "error":
+                    error_message = progress_data.get("error")
+                    await websocket.send_json({
+                        "type": "error",
+                        "error": error_message
+                    })
+                    break
+                else:
+                    await websocket.send_json({
+                        "type": "progress",
+                        "data": progress_data
+                    })
+            except asyncio.TimeoutError:
+                # ダウンロードが完了しているか確認
+                if download_future.done():
+                    # タスクが完了したが、キューにメッセージがない場合は結果を確認
+                    try:
+                        exception = download_future.exception()
+                        if exception:
+                            error_message = str(exception)
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": error_message
+                            })
+                            break
+                    except:
+                        pass
+                    
+                    # 結果がまだキューにない場合は少し待つ
+                    await asyncio.sleep(0.1)
+                    continue
+                continue
+        
+        # ダウンロードタスクの完了を待つ（エラーハンドリング）
+        try:
+            await download_future
+            if not result_path and not error_message:
+                # タスクは完了したが、結果がキューにない場合は例外を発生
+                raise Exception("ダウンロードが完了しましたが、結果が取得できませんでした")
+        except Exception as e:
+            if not error_message:
+                error_message = str(e)
+                await websocket.send_json({
+                    "type": "error",
+                    "error": error_message
+                })
+        
+        # 完了通知
+        await websocket.send_json({
+            "type": "complete",
+            "path": result_path
+        })
+        
+    except Exception as e:
+        logger.error(f"YouTubeダウンロードエラー: {e}")
+        await websocket.send_json({
+            "type": "error",
+            "error": str(e)
+        })
+    finally:
+        await websocket.close()
 
 @app.post("/api/youtube/info")
 async def get_youtube_info(request: dict):
@@ -85,7 +200,7 @@ async def get_youtube_info(request: dict):
         url = request.get('url') if isinstance(request, dict) else request
         if not url:
             raise HTTPException(status_code=400, detail="URLが必要です")
-        from backend.youtube_downloader import get_video_info
+        from youtube_downloader import get_video_info
         info = await get_video_info(url)
         return {"status": "success", "info": info}
     except Exception as e:
@@ -97,7 +212,7 @@ async def get_youtube_info(request: dict):
 async def transcribe_audio(request: TranscribeRequest):
     """音声ファイルを文字起こし"""
     try:
-        from backend.whisper_service import transcribe, get_model_info
+        from whisper_service import transcribe, get_model_info
         logger.info(f"文字起こしリクエスト: {request.audio_path}, 言語: {request.language}")
         logger.info(f"使用モデル: {get_model_info()}")
         result = await transcribe(request.audio_path, request.language)
@@ -111,7 +226,7 @@ async def transcribe_audio(request: TranscribeRequest):
 async def get_whisper_model_info():
     """Whisperモデル情報を取得"""
     try:
-        from backend.whisper_service import get_model_info
+        from whisper_service import get_model_info
         return {"status": "success", "info": get_model_info()}
     except Exception as e:
         logger.error(f"モデル情報取得エラー: {e}")
@@ -120,14 +235,24 @@ async def get_whisper_model_info():
 # 動画処理
 @app.post("/api/video/process")
 async def process_video(request: ProcessVideoRequest):
-    """動画を切り抜き"""
+    """動画を切り抜き（H.264/AAC形式でエンコード）"""
     try:
-        from backend.video_processor import cut_video
+        from video_processor import cut_video
+        # リクエストからエクスポート設定を取得（オプション）
+        resolution = getattr(request, 'resolution', None)
+        bitrate = getattr(request, 'bitrate', None)
+        framerate = getattr(request, 'framerate', None)
+        audio_quality = getattr(request, 'audio_quality', None)
+        
         result = await cut_video(
             request.input_path,
             request.output_path,
             request.start_time,
-            request.end_time
+            request.end_time,
+            resolution=resolution,
+            bitrate=bitrate,
+            framerate=framerate,
+            audio_quality=audio_quality
         )
         return {"status": "success", "path": result}
     except Exception as e:
@@ -140,7 +265,7 @@ async def extract_audio(request: dict):
     try:
         video_path = request.get('video_path')
         audio_path = request.get('audio_path')
-        from backend.video_processor import extract_audio as extract_audio_func
+        from video_processor import extract_audio as extract_audio_func
         result = await extract_audio_func(video_path, audio_path)
         return {"status": "success", "path": result}
     except Exception as e:
@@ -151,7 +276,7 @@ async def extract_audio(request: dict):
 async def add_text_overlay(request: TextOverlayRequest):
     """テキストオーバーレイを追加"""
     try:
-        from backend.video_processor import add_text_overlay
+        from video_processor import add_text_overlay
         result = await add_text_overlay(
             request.input_path,
             request.output_path,

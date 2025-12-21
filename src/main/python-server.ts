@@ -75,6 +75,10 @@ export async function startPythonServer(): Promise<void> {
           ...process.env,
           PYTHONUNBUFFERED: '1',
           PYTHONPATH: finalBackendPath,
+          // OpenMPの重複初期化エラーを回避
+          KMP_DUPLICATE_LIB_OK: 'TRUE',
+          // NumPyの警告を抑制
+          NUMPY_EXPERIMENTAL_DTYPE_API: '0',
         },
       });
     } else {
@@ -93,6 +97,10 @@ export async function startPythonServer(): Promise<void> {
         ...process.env,
         PYTHONUNBUFFERED: '1',
         PYTHONPATH: backendPath,
+        // OpenMPの重複初期化エラーを回避
+        KMP_DUPLICATE_LIB_OK: 'TRUE',
+        // NumPyの警告を抑制
+        NUMPY_EXPERIMENTAL_DTYPE_API: '0',
       },
     });
   }
@@ -107,8 +115,30 @@ export async function startPythonServer(): Promise<void> {
 
   pythonProcess.stderr?.on('data', (data) => {
     const message = data.toString().trim();
-    if (message && !message.includes('INFO:')) {
-      log.error(`[Python Server Error] ${message}`);
+    if (message) {
+      // 不要な警告をフィルタリング
+      const ignoredWarnings = [
+        'No supported JavaScript runtime',
+        'SABR streaming',
+        'Some web_safari client',
+        'Some web client',
+        'CATransaction synchronize',
+      ];
+      
+      const shouldIgnore = ignoredWarnings.some(warning => message.includes(warning));
+      
+      if (shouldIgnore) {
+        // 無視する警告は何もしない
+        return;
+      }
+      
+      // INFOレベルのログは標準出力として扱う
+      if (message.includes('[INFO]')) {
+        log.info(`[Python Server] ${message}`);
+      } else {
+        // エラーレベルのログ
+        log.error(`[Python Server Error] ${message}`);
+      }
     }
   });
 
@@ -182,7 +212,7 @@ export async function stopPythonServer(): Promise<void> {
 
 /**
  * Pythonコマンドのパスを取得
- * Python 3.12を優先的に使用
+ * 仮想環境を優先的に使用、次にPython 3.12を優先
  */
 function getPythonCommand(): string | null {
   // 環境変数から取得を試みる
@@ -190,7 +220,24 @@ function getPythonCommand(): string | null {
     return process.env.PYTHON_PATH;
   }
 
-  // Python 3.12を優先的に試す
+  // プロジェクトルートを取得
+  const projectRoot = path.resolve(__dirname, '../..');
+  
+  // 仮想環境のPythonを優先的に試す
+  const venvPaths = [
+    path.join(projectRoot, 'venv', 'bin', 'python3.12'),
+    path.join(projectRoot, 'venv', 'bin', 'python3'),
+    path.join(projectRoot, 'venv', 'bin', 'python'),
+  ];
+  
+  for (const venvPath of venvPaths) {
+    if (fs.existsSync(venvPath)) {
+      log.info(`仮想環境のPythonを検出: ${venvPath}`);
+      return venvPath;
+    }
+  }
+
+  // 仮想環境が見つからない場合、システムのPythonを試す
   const commands = ['python3.12', 'python3.11', 'python3.10', 'python3', 'python', 'py'];
   
   for (const cmd of commands) {
@@ -282,9 +329,9 @@ export async function callPythonAPI(
         reject(new Error(`リクエストエラー: ${error.message}`));
       });
 
-      req.setTimeout(300000, () => { // 5分のタイムアウト
+      req.setTimeout(1800000, () => { // 30分のタイムアウト（Whisperモデルの読み込みに時間がかかるため）
         req.destroy();
-        reject(new Error('リクエストがタイムアウトしました'));
+        reject(new Error('リクエストがタイムアウトしました（30分）'));
       });
 
       if (bodyString) {

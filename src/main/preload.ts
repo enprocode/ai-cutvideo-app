@@ -12,8 +12,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onLog: (callback: (logEntry: any) => void) => {
     ipcRenderer.on('log-entry', (_, logEntry) => callback(logEntry));
   },
-  processVideo: (inputPath: string, outputPath: string, startTime: number, endTime: number) =>
-    ipcRenderer.invoke('process-video', inputPath, outputPath, startTime, endTime),
+  processVideo: (inputPath: string, outputPath: string, startTime: number, endTime: number, exportSettings?: any) =>
+    ipcRenderer.invoke('process-video', inputPath, outputPath, startTime, endTime, exportSettings),
   extractAudio: (videoPath: string, audioPath: string) =>
     ipcRenderer.invoke('extract-audio', videoPath, audioPath),
   readAudioFile: (audioPath: string) =>
@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('transcribe-audio', audioPath, language),
   downloadYouTube: (url: string, outputPath?: string) =>
     ipcRenderer.invoke('download-youtube', url, outputPath),
+  onYouTubeDownloadProgress: (callback: (progress: any) => void) => {
+    ipcRenderer.on('youtube-download-progress', (_, progress) => callback(progress));
+  },
   getYouTubeInfo: (url: string) =>
     ipcRenderer.invoke('get-youtube-info', url),
   selectVideoFile: () =>
@@ -47,5 +50,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onBatchExportError: (callback: (error: any) => void) => {
     ipcRenderer.on('batch-export-error', (_, error) => callback(error));
   },
+  getTempPath: (filename: string) =>
+    ipcRenderer.invoke('get-temp-path', filename),
 });
 

@@ -24,9 +24,16 @@ async def cut_video(
     input_path: str,
     output_path: str,
     start_time: float,
-    end_time: float
+    end_time: float,
+    resolution: Optional[str] = None,
+    bitrate: Optional[str] = None,
+    framerate: Optional[int] = None,
+    audio_quality: Optional[int] = None
 ) -> str:
-    """動画を切り抜き"""
+    """
+    動画を切り抜き（H.264/AAC形式でエンコード）
+    HTML5の<video>要素で確実に再生できるようにする
+    """
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"入力ファイルが見つかりません: {input_path}")
     
@@ -40,16 +47,46 @@ async def cut_video(
     if output_dir and not os.path.exists(output_dir):
         os.makedirs(output_dir, exist_ok=True)
     
+    # 解像度の設定
+    resolution_map = {
+        '1080p': '1920:1080',
+        '720p': '1280:720',
+        '480p': '854:480'
+    }
+    
     cmd = [
         'ffmpeg',
         '-i', input_path,
         '-ss', str(start_time),
         '-t', str(duration),
-        '-c', 'copy',  # 再エンコードを避ける
+        # ビデオコーデック: H.264 (libx264) - HTML5互換性のため
+        '-c:v', 'libx264',
+        '-preset', 'medium',  # エンコード速度と品質のバランス
+        '-crf', '23',  # 品質設定（18-28、低いほど高品質）
+        # 音声コーデック: AAC - HTML5互換性のため
+        '-c:a', 'aac',
+        '-b:a', f'{audio_quality or 128}k',  # 音声ビットレート
+        '-ar', '44100',  # サンプリングレート
+        '-movflags', '+faststart',  # Web最適化（メタデータを先頭に配置）
+        '-pix_fmt', 'yuv420p',  # 互換性の高いピクセルフォーマット
         '-avoid_negative_ts', 'make_zero',
         '-y',  # 上書き許可
-        output_path
     ]
+    
+    # 解像度とフレームレートの設定
+    if resolution and resolution in resolution_map:
+        cmd.extend(['-vf', f'scale={resolution_map[resolution]}'])
+    
+    if framerate:
+        cmd.extend(['-r', str(framerate)])
+    
+    # ビットレートの設定（解像度が指定されている場合）
+    if bitrate and resolution:
+        cmd.extend(['-b:v', bitrate])
+        cmd.extend(['-maxrate', bitrate])
+        cmd.extend(['-bufsize', f'{int(bitrate.replace("k", "")) * 2}k'])
+    
+    cmd.append(output_path)
     
     try:
         loop = asyncio.get_event_loop()
@@ -62,7 +99,7 @@ async def cut_video(
                 check=True
             )
         )
-        logger.info(f"動画切り抜き完了: {output_path}")
+        logger.info(f"動画切り抜き完了: {output_path} (H.264/AAC)")
         return output_path
     except subprocess.CalledProcessError as e:
         logger.error(f"FFmpegエラー: {e.stderr}")
@@ -118,7 +155,10 @@ async def add_text_overlay(
     font_color: str = "white",
     position: str = "bottom"
 ) -> str:
-    """テキストオーバーレイを追加"""
+    """
+    テキストオーバーレイを追加（H.264/AAC形式でエンコード）
+    HTML5の<video>要素で確実に再生できるようにする
+    """
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"入力ファイルが見つかりません: {input_path}")
     
@@ -141,7 +181,13 @@ async def add_text_overlay(
     # フォントファイルのパス（システムに応じて変更が必要）
     # macOS: /System/Library/Fonts/Helvetica.ttc
     # Windows: C:/Windows/Fonts/arial.ttf
-    font_path = "/System/Library/Fonts/Helvetica.ttc"  # macOS用
+    import platform
+    if platform.system() == 'Darwin':  # macOS
+        font_path = "/System/Library/Fonts/Helvetica.ttc"
+    elif platform.system() == 'Windows':
+        font_path = "C:/Windows/Fonts/arial.ttf"
+    else:  # Linux
+        font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     
     filter_complex = (
         f"drawtext=text='{text_escaped}':"
@@ -156,7 +202,16 @@ async def add_text_overlay(
         'ffmpeg',
         '-i', input_path,
         '-vf', filter_complex,
-        '-c:a', 'copy',
+        # ビデオコーデック: H.264 (libx264) - HTML5互換性のため
+        '-c:v', 'libx264',
+        '-preset', 'medium',
+        '-crf', '23',
+        # 音声コーデック: AAC - HTML5互換性のため
+        '-c:a', 'aac',
+        '-b:a', '128k',
+        '-ar', '44100',
+        '-movflags', '+faststart',  # Web最適化
+        '-pix_fmt', 'yuv420p',  # 互換性の高いピクセルフォーマット
         '-y',
         output_path
     ]
@@ -172,7 +227,7 @@ async def add_text_overlay(
                 check=True
             )
         )
-        logger.info(f"テキストオーバーレイ完了: {output_path}")
+        logger.info(f"テキストオーバーレイ完了: {output_path} (H.264/AAC)")
         return output_path
     except subprocess.CalledProcessError as e:
         logger.error(f"FFmpegエラー: {e.stderr}")

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { logger } from '@/renderer/utils/logger';
+import ProgressIndicator from './ProgressIndicator';
 
 interface VideoInputProps {
   onVideoLoad: (videoPath: string, isYouTube: boolean) => void;
@@ -9,6 +10,8 @@ interface VideoInputProps {
 export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputProps) {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(0);
+  const [downloadStatus, setDownloadStatus] = useState<string>('');
 
   const handleFileSelect = async () => {
     try {
@@ -30,6 +33,28 @@ export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputP
 
     setIsDownloading(true);
     onLoadingChange(true);
+    setDownloadProgress(0);
+    setDownloadStatus('準備中...');
+
+    // 進捗リスナーを設定
+    const progressHandler = (progress: any) => {
+      // エンコード処理中の場合は特別な表示
+      if (progress.status === 'encoding' || progress.status === 'encoding_finished') {
+        setDownloadProgress(progress.percent || 0);
+        setDownloadStatus(progress.message || 'エンコード処理中...');
+        return;
+      }
+      
+      // ダウンロード進捗
+      setDownloadProgress(progress.percent || 0);
+      if (progress.status === 'downloading') {
+        setDownloadStatus(`ダウンロード中: ${progress.percentStr || '0%'} - ${progress.speed || 'N/A'}`);
+      } else if (progress.status === 'finished') {
+        setDownloadStatus('ダウンロード完了、エンコード処理中...');
+      }
+    };
+    
+    (window as any).electronAPI.onYouTubeDownloadProgress(progressHandler);
 
     try {
       // YouTube情報を取得
@@ -41,6 +66,8 @@ export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputP
       if (!confirmDownload) {
         setIsDownloading(false);
         onLoadingChange(false);
+        setDownloadProgress(0);
+        setDownloadStatus('');
         return;
       }
 
@@ -53,17 +80,29 @@ export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputP
         // 保存先が選択されなかった場合（キャンセル）
         setIsDownloading(false);
         onLoadingChange(false);
+        setDownloadProgress(0);
+        setDownloadStatus('');
         return;
       }
 
+      setDownloadStatus('ダウンロード開始...');
+
       // 動画をダウンロード（選択した保存先を使用）
       const downloadedPath = await (window as any).electronAPI.downloadYouTube(youtubeUrl, savePath);
+      setDownloadProgress(100);
+      setDownloadStatus('完了');
       onVideoLoad(downloadedPath, true);
     } catch (error: any) {
       alert(`YouTube動画の読み込みに失敗しました: ${error.message}`);
+      setDownloadStatus('エラー');
     } finally {
       setIsDownloading(false);
       onLoadingChange(false);
+      // 少し待ってからプログレスをリセット
+      setTimeout(() => {
+        setDownloadProgress(0);
+        setDownloadStatus('');
+      }, 2000);
     }
   };
 
@@ -97,6 +136,15 @@ export default function VideoInput({ onVideoLoad, onLoadingChange }: VideoInputP
             {isDownloading ? 'ダウンロード中...' : 'YouTubeから読み込む'}
           </button>
         </div>
+        
+        {isDownloading && (
+          <div style={{ marginTop: '20px' }}>
+            <ProgressIndicator
+              progress={downloadProgress}
+              message={downloadStatus || 'ダウンロード中...'}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

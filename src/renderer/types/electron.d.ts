@@ -1,8 +1,9 @@
 export interface ElectronAPI {
-  processVideo: (inputPath: string, outputPath: string, startTime: number, endTime: number) => Promise<string>;
+  processVideo: (inputPath: string, outputPath: string, startTime: number, endTime: number, exportSettings?: any) => Promise<string>;
   extractAudio: (videoPath: string, audioPath: string) => Promise<string>;
   readAudioFile: (audioPath: string) => Promise<ArrayBuffer>;
-  downloadYouTube: (url: string) => Promise<string>;
+  downloadYouTube: (url: string, outputPath?: string) => Promise<string>;
+  onYouTubeDownloadProgress: (callback: (progress: any) => void) => void;
   getYouTubeInfo: (url: string) => Promise<{ title: string; duration: number; thumbnail: string }>;
   selectVideoFile: () => Promise<string | null>;
   processTextOverlay: (inputPath: string, outputPath: string, textOverlayConfig: any) => Promise<string>;
@@ -18,6 +19,7 @@ export interface ElectronAPI {
   getLogFilePath: () => Promise<string>;
   openLogFile: () => Promise<void>;
   onLog: (callback: (logEntry: any) => void) => void;
+  getTempPath: (filename: string) => Promise<string>;
 }
 
 declare global {

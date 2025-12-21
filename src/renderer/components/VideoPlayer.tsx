@@ -30,7 +30,12 @@ export default function VideoPlayer({ videoRef, src, onTimeUpdate }: VideoPlayer
         src={src}
         controls
         className="video-element"
-      />
+        preload="metadata"
+        playsInline
+      >
+        <source src={src} type="video/mp4" />
+        お使いのブラウザは動画タグをサポートしていません。
+      </video>
     </div>
   );
 }

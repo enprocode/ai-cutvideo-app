@@ -28,13 +28,15 @@
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
     "electron-log": "^5.0.1",
-    "module-alias": "^2.2.3"
+    "module-alias": "^2.2.3",
+    "ws": "^8.16.0"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/react": "^18.2.48",
     "@types/react-dom": "^18.2.18",
     "@types/module-alias": "^2.0.4",
+    "@types/ws": "^8.5.10",
     "@vitejs/plugin-react": "^4.2.1",
     "concurrently": "^8.2.2",
     "electron": "^28.1.0",

@@ -1,12 +1,27 @@
-fastapi==0.109.0
-uvicorn[standard]==0.27.0
-python-multipart==0.0.6
-pydantic==2.5.3
-yt-dlp>=2024.3.10
+# Webフレームワーク
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+pydantic>=2.10.0
+
+# YouTubeダウンロード
+yt-dlp>=2024.12.13
+
+# 音声認識
 faster-whisper>=1.0.0
 # openai-whisper>=20231117  # llvmliteのビルドエラーを避けるため、faster-whisperを使用
-google-generativeai>=0.3.2
+
+# AI・機械学習
+google-generativeai>=0.8.0
+
+# 動画処理
 moviepy>=1.0.3
 ffmpeg-python>=0.2.0
-aiofiles>=23.2.1
-websockets>=12.0
+
+# 非同期処理
+aiofiles>=24.1.0
+websockets>=14.0
+
+# NumPy 2.xの互換性問題を回避するため、NumPy 1.xを使用
+# torch/faster-whisperがNumPy 1.xでコンパイルされているため
+numpy>=1.24.0,<2.0.0
