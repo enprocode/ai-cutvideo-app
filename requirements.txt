@@ -41,7 +41,7 @@ numpy>=1.24.0
 # whisperxをインストールする場合は、まずtorchをインストールしてから、--no-depsでwhisperxをインストールしてください
 torch>=2.2.0
 torchvision>=0.28.0
-torchaudio>=2.2.0
+torchaudio>=2.11.0
 
 # Clips AI関連
 # ローカルでビルドしたclipsaiを使用（開発モード）
