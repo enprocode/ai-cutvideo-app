@@ -8,7 +8,7 @@ pydantic>=2.10.0
 yt-dlp>=2024.12.13
 
 # 音声認識
-faster-whisper>=1.0.0
+faster-whisper>=1.2.1
 # openai-whisper>=20231117  # llvmliteのビルドエラーを避けるため、faster-whisperを使用
 
 # AI・機械学習
