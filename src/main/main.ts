@@ -53,7 +53,10 @@ log.info('Log file location:', log.transports.file.getFile().path);
 
 function createWindow() {
   log.info('ウィンドウを作成しています...');
-  
+
+  // 開発モードの判定（NODE_ENVが設定されていない場合も開発モードとみなす）
+  const isDevelopment = process.env.NODE_ENV !== 'production';
+
   // ラップトップの一般的な画面サイズに合わせて設定
   // 全画面表示オプションを追加（デフォルトはfalse、ユーザーが切り替え可能）
   mainWindow = new BrowserWindow({
@@ -66,8 +69,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      // ローカルファイルへのアクセスを許可（開発環境）
-      webSecurity: false,
+      // 開発環境ではViteの開発サーバー(http://localhost)からローカル動画ファイル(file://)への
+      // アクセスを許可するために無効化。本番ビルドはfile://から読み込むため既定値(true)のまま安全に動作する
+      webSecurity: !isDevelopment,
     },
   });
 
@@ -87,9 +91,6 @@ function createWindow() {
     log.error('ページの読み込みに失敗しました:', errorCode, errorDescription);
   });
 
-  // 開発モードの判定（NODE_ENVが設定されていない場合も開発モードとみなす）
-  const isDevelopment = process.env.NODE_ENV !== 'production';
-  
   mainWindow.webContents.on('console-message', (event, level, message) => {
     // 開発環境ではCSP警告をフィルタリング（Viteの開発サーバーはunsafe-evalを使用）
     if (isDevelopment && typeof message === 'string' && message.includes('Content Security Policy')) {
@@ -1101,8 +1102,17 @@ ipcMain.handle('create-project', async (_, projectName: string) => {
     }
 
     const projectDir = result.filePaths[0];
-    const projectPath = path.join(projectDir, projectName);
-    
+
+    // パストラバーサル対策: パス区切り文字等を除去し、選択したフォルダ配下に収まることを検証
+    const sanitizedName = projectName.replace(/[\\/:*?"<>|]/g, '_').trim();
+    if (!sanitizedName || sanitizedName === '.' || sanitizedName === '..') {
+      return { success: false, message: '無効なプロジェクト名です' };
+    }
+    const projectPath = path.join(projectDir, sanitizedName);
+    if (path.dirname(projectPath) !== path.resolve(projectDir)) {
+      return { success: false, message: '無効なプロジェクト名です' };
+    }
+
     // プロジェクトフォルダが既に存在する場合はエラー
     if (fsSync.existsSync(projectPath)) {
       return { success: false, message: '同じ名前のプロジェクトが既に存在します' };

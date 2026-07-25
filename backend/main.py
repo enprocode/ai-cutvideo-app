@@ -24,10 +24,12 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="AI Cut Video Backend", version="1.0.0")
 
 # CORS設定（Electronアプリからのアクセスを許可）
+# Cookie等の認証情報は使用しないため、allow_credentials=Falseとし
+# allow_origins=["*"]との組み合わせによるセキュリティ上の問題を回避
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
