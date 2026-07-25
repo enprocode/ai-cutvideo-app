@@ -13,7 +13,7 @@ faster-whisper>=1.0.0
 
 # AI・機械学習
 # google-generativeaiは非推奨のため、google-genaiに移行
-google-genai>=0.2.0
+google-genai>=2.14.0
 
 # 動画処理
 moviepy>=1.0.3
