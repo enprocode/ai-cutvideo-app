@@ -1,0 +1,29 @@
+pull_request_rules:
+  - name: 承認1件 + CI成功で自動マージ
+    # CI（GitHub Actions等）が未設定のため #check-success>=1 は現状常に不成立
+    # → CIを追加するまでは自動マージされない仕様
+    conditions:
+      - base=main
+      - "#approved-reviews-by>=1"
+      - "#changes-requested-reviews-by=0"
+      - "#check-success>=1"
+      - "#check-failure=0"
+      - -conflict
+      - -draft
+    actions:
+      merge:
+        method: squash
+
+  - name: Dependabot PRにラベル付与
+    conditions:
+      - author=dependabot[bot]
+    actions:
+      label:
+        add:
+          - dependencies
+
+  - name: マージ後にheadブランチを削除
+    conditions:
+      - merged
+    actions:
+      delete_head_branch: {}
