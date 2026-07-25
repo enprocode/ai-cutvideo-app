@@ -1,0 +1,4 @@
+[submodule "clipsai"]
+	path = clipsai
+	url = https://github.com/ClipsAI/clipsai.git
+

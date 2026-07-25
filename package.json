@@ -1,0 +1,50 @@
+{
+  "name": "ai-cutvideo-app",
+  "version": "1.0.0",
+  "description": "AI-powered video cutting app with Whisper transcription and Gemini scene detection",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:main\" \"npm run dev:renderer\"",
+    "dev:main": "tsc -p tsconfig.main.json && npm run alias:fix && electron dist/main/main.js",
+    "dev:renderer": "vite",
+    "dev:python": "cd backend && python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload",
+    "build": "npm run build:main && npm run build:renderer && electron-builder",
+    "build:main": "tsc -p tsconfig.main.json && npm run alias:fix",
+    "build:renderer": "vite build",
+    "build:mac": "npm run build && electron-builder --mac",
+    "build:win": "npm run build && electron-builder --win",
+    "build:all": "npm run build && electron-builder --mac --win",
+    "install:python": "pip install -r requirements.txt",
+    "alias:fix": "node -e \"try { require('child_process').execSync('npx tsc-alias -p tsconfig.main.json', {stdio: 'inherit'}); } catch(e) { console.log('tsc-alias skipped'); }\""
+  },
+  "keywords": [
+    "video",
+    "cutting",
+    "whisper",
+    "gemini",
+    "electron"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "electron-log": "^5.0.1",
+    "module-alias": "^2.2.3",
+    "ws": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/react": "^18.2.48",
+    "@types/react-dom": "^18.2.18",
+    "@types/module-alias": "^2.0.4",
+    "@types/ws": "^8.5.10",
+    "@vitejs/plugin-react": "^4.2.1",
+    "concurrently": "^8.2.2",
+    "electron": "^28.1.0",
+    "electron-builder": "^24.9.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "tsc-alias": "^1.8.10",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.11"
+  }
+}
