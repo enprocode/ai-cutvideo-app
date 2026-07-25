@@ -22,8 +22,5 @@ pull_request_rules:
         add:
           - dependencies
 
-  - name: マージ後にheadブランチを削除
-    conditions:
-      - merged
-    actions:
-      delete_head_branch: {}
+# マージ後のheadブランチ削除はMergifyのdelete_head_branchアクション（非推奨）ではなく、
+# GitHubリポジトリ設定の「Automatically delete head branches」で行う
