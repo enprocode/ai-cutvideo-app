@@ -40,7 +40,7 @@ numpy>=1.24.0
 # 注意: whisperx 3.7.4はtorch~=2.8.0を要求しますが、利用可能なtorchバージョンでも動作する可能性があります
 # whisperxをインストールする場合は、まずtorchをインストールしてから、--no-depsでwhisperxをインストールしてください
 torch>=2.2.0
-torchvision>=0.17.0
+torchvision>=0.28.0
 torchaudio>=2.2.0
 
 # Clips AI関連
