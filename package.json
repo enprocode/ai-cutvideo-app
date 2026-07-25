@@ -38,7 +38,7 @@
     "@types/module-alias": "^2.0.4",
     "@types/ws": "^8.5.10",
     "@vitejs/plugin-react": "^4.2.1",
-    "concurrently": "^8.2.2",
+    "concurrently": "^10.0.4",
     "electron": "^28.1.0",
     "electron-builder": "^24.9.1",
     "react": "^18.2.0",
