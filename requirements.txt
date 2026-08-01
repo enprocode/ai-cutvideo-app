@@ -23,7 +23,7 @@ ffmpeg-python>=0.2.0
 aiofiles>=24.1.0
 websockets>=14.0
 # HTTPリクエスト
-requests>=2.31.0
+requests>=2.34.2
 
 # NumPyのバージョン指定
 # whisperxはNumPy 2.xを要求するため、NumPy 2.xも許可
