@@ -20,7 +20,7 @@ moviepy>=1.0.3
 ffmpeg-python>=0.2.0
 
 # 非同期処理
-aiofiles>=24.1.0
+aiofiles>=25.1.0
 websockets>=14.0
 # HTTPリクエスト
 requests>=2.31.0
