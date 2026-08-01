@@ -39,7 +39,7 @@ numpy>=1.24.0
 # Linux/Windows (CUDA版): pip install torch --index-url https://download.pytorch.org/whl/cu118 (CUDA 11.8)
 # 注意: whisperx 3.7.4はtorch~=2.8.0を要求しますが、利用可能なtorchバージョンでも動作する可能性があります
 # whisperxをインストールする場合は、まずtorchをインストールしてから、--no-depsでwhisperxをインストールしてください
-torch>=2.2.0
+torch>=2.13.0
 torchvision>=0.28.0
 torchaudio>=2.11.0
 
@@ -50,7 +50,7 @@ torchaudio>=2.11.0
 # whisperxは別途インストールが必要（clipsaiの依存関係に含まれていない）
 # 注意: whisperx 3.7.4はtorch~=2.8.0を要求しますが、利用可能なtorchバージョン（2.2.0以降）でも動作する可能性があります
 # インストール方法:
-#   1. まずtorchをインストール（上記のtorch>=2.2.0）
+#   1. まずtorchをインストール（上記のtorch>=2.13.0）
 #   2. whisperxを--no-depsでインストール: pip install git+https://github.com/m-bain/whisperx.git --no-deps
 #   3. その後、必要な依存関係を手動でインストール: pip install transformers pyannote.audio
 # 
