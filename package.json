@@ -27,7 +27,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "electron-log": "^5.0.1",
+    "electron-log": "^5.4.4",
     "module-alias": "^2.3.4",
     "ws": "^8.16.0"
   },
