@@ -28,7 +28,7 @@ requests>=2.31.0
 # NumPyのバージョン指定
 # whisperxはNumPy 2.xを要求するため、NumPy 2.xも許可
 # 既存のパッケージ（torch/faster-whisper）もNumPy 2.xで動作するはずです
-numpy>=1.24.0
+numpy>=2.5.1
 
 # PyTorch（最新の安定版を指定）
 # 公式ドキュメント: https://pytorch.org/get-started/locally/
